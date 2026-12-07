@@ -7,7 +7,7 @@
 import { useEffect, useState } from "react";
 
 /** 미끄러지는 시간(ms) — app.css 의 .work.glide · .rb-body 와 같다 */
-export const GLIDE_MS = 200;
+export const GLIDE_MS = 280;
 
 /** 움직임 줄이기를 켠 사람에게는 미끄러뜨리지 않는다 — app.css 가 transition · animation 을 모두 끈다 */
 const still = () => typeof matchMedia === "function" && matchMedia("(prefers-reduced-motion: reduce)").matches;

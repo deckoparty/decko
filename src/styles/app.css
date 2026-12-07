@@ -936,13 +936,19 @@ body.rail-dragging, body.rail-dragging * { cursor: grabbing !important; user-sel
    접으면 44px 등뼈(.spine) — 판 마디 · 도는 중 · 새 답 · 핀 수만 남긴다. */
 /* 열은 minmax(0, 1fr) — 칸 폭은 사이드바가 정한다. auto 면 요청칸 아랫줄의 칩 폭이 칸을 밀어 넓혀 오른쪽이 잘렸다 (2026.12.01) */
 .talk { display: grid; grid-template-columns: minmax(0, 1fr); min-height: 0; border-left: 1px solid var(--hair); background: var(--bg); }
-.talk-body { display: grid; grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr) auto; min-height: 0; }
+.talk-body { display: grid; grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr) auto; min-height: 0; transition: opacity 0.16s ease; }
 .talk-body[hidden] { display: none; }
 /* 대화 칸을 접고 펴는 동안만 (glide.ts · 2026.12.02) — 칸 너비만 미끄러지고 내용은 편 너비 그대로 오른쪽에 붙어 서랍처럼 드러난다.
    내용을 칸 너비에 맞추면 그림마다 대화 글이 줄을 다시 나눠 무겁고 글이 출렁인다. 칸 경계 손잡이는 끝 자리에 먼저 서므로 그동안 감춘다 */
-.work.glide { transition: grid-template-columns 0.2s cubic-bezier(0.2, 0, 0, 1); }
-.work.glide .talk { overflow: hidden; }
+.work.glide { transition: grid-template-columns 0.28s cubic-bezier(0.22, 1, 0.36, 1); }
+.work.glide .talk { position: relative; overflow: hidden; }
 .work.glide .talk-body { width: calc(var(--talk-w) - 1px); justify-self: end; }
+/* 접히는 동안 본문은 제 너비 그대로 오른쪽에 붙어 잘리고, 글은 먼저 걷힌다. 등뼈는 위에 겹쳐 늦게 드러난다 */
+.work.glide .talk.folded .talk-body { opacity: 0; pointer-events: none; }
+.work.glide .talk.folded .spine { position: absolute; inset: 0; z-index: 1; animation: talk-spine 0.28s cubic-bezier(0.22, 1, 0.36, 1) both; }
+.work.glide .talk:not(.folded) .talk-body { animation: talk-in 0.28s cubic-bezier(0.22, 1, 0.36, 1) both; }
+@keyframes talk-in { from { opacity: 0; } to { opacity: 1; } }
+@keyframes talk-spine { 0%, 45% { opacity: 0; } 100% { opacity: 1; } }
 .work.glide .split { visibility: hidden; }
 /* 2026.12.02 : 안쪽 여백 16 → 12px (요청칸은 10px). 좁은 칸(300px)에서 여백이 글자 자리를 먹어 요청칸 아랫줄 · 핀 띠가 잘렸다 */
 .talk-head { display: flex; align-items: center; gap: 6px; height: 40px; padding: 0 6px 0 8px; border-bottom: 1px solid var(--hair); }
@@ -2407,17 +2413,19 @@ textarea.field { height: auto; padding: 8px 10px; line-height: 1.5; resize: vert
    펼침 · 접힘(탭만) 두 상태. 접혀 있을 때 탭을 누르면 도구 줄이 슬라이드 위로 잠깐 내려온다(.peek) */
 /* 2026.12.04 : 5 → 9. 리본에서 연 판(색 · 도형 · 메뉴)이 미니 도구 모음(6) · 찾기 상자(5 · 7 · 8) 밑에 깔렸다. 리본은 무대 위 창틀이라 그 판이 늘 위다 */
 .ribbon.dock { position: relative; z-index: 9; background: var(--raise); border-bottom: 1px solid var(--hair); }
-.ribbon.dock .rb-fold, .ribbon.dock .rb-fold[aria-expanded="true"] { margin-left: auto; align-self: center; height: 24px; min-width: 24px; padding: 0; background: transparent; color: var(--dim); }
+.ribbon.dock .rb-end { margin-left: auto; display: inline-flex; align-items: center; align-self: center; }
+.ribbon.dock .rb-fold, .ribbon.dock .rb-fold[aria-expanded="true"] { align-self: center; height: 24px; min-width: 24px; padding: 0; background: transparent; color: var(--dim); }
 .ribbon.dock .rb-fold:hover { background: var(--hair); color: var(--text); }
+.ribbon .talk-side svg { stroke-width: 1.3; }
 .ribbon.dock.mini .rb-tabs { padding-bottom: 2px; }
 /* 리본을 접고 펴는 동안만 도구 줄 높이가 미끄러진다 (glide.ts · 2026.12.02) — 무대가 그만큼 천천히 커지고 줄어 쪽이 튀지 않는다. 줄어드는 동안 넘친 도구는 잘라 낸다 */
 .ribbon.dock .rb-body { display: grid; grid-template-rows: 1fr; }
 .ribbon.dock .rb-body > .hs { min-height: 0; }
 .ribbon.dock .rb-body.opening, .ribbon.dock .rb-body.closing { overflow: hidden; }
-.ribbon.dock .rb-body.opening { animation: rb-open 0.2s cubic-bezier(0.2, 0, 0, 1); }
-.ribbon.dock .rb-body.closing { grid-template-rows: 0fr; animation: rb-close 0.2s cubic-bezier(0.2, 0, 0, 1); }
-@keyframes rb-open { from { grid-template-rows: 0fr; } }
-@keyframes rb-close { from { grid-template-rows: 1fr; } }
+.ribbon.dock .rb-body.opening { animation: rb-open 0.28s cubic-bezier(0.22, 1, 0.36, 1) both; }
+.ribbon.dock .rb-body.closing { grid-template-rows: 0fr; animation: rb-close 0.28s cubic-bezier(0.22, 1, 0.36, 1) both; }
+@keyframes rb-open { from { grid-template-rows: 0fr; } to { grid-template-rows: 1fr; } }
+@keyframes rb-close { from { grid-template-rows: 1fr; } to { grid-template-rows: 0fr; } }
 .ribbon.dock.peek .hs { position: absolute; left: 0; right: 0; top: 100%; background: var(--raise); border-bottom: 1px solid var(--hair); box-shadow: var(--shadow); animation: in 0.12s ease-out; }
 /* 지난 판 · 이어 보기 · 비교 중 — 슬라이드를 고치는 탭(홈 · 삽입 · 도형 서식 · 표)의 도구만 흐리게. 탭은 그대로 눌린다(보기 탭에서 이어 보기를 끈다) */
 .ribbon .rb-tools.off { opacity: 0.4; pointer-events: none; }
@@ -2500,6 +2508,7 @@ textarea.field { height: auto; padding: 8px 10px; line-height: 1.5; resize: vert
 .fmtbar.up .rb-menu { top: auto; bottom: calc(100% + 4px); }
 /* 탭 줄 · 도구 줄 (2026.11.27 PowerPoint 리본처럼 탭으로 나눴다) */
 .rb-tabs { display: flex; align-items: flex-end; gap: 2px; padding: 3px 6px 0 8px; }
+.rb-tablist { display: flex; align-items: flex-end; gap: 2px; }
 .ribbon .rb-tabs [role="tab"] { height: 26px; padding: 0 11px; border-radius: var(--r-ctl) var(--r-ctl) 0 0; font-size: 12.5px; color: var(--dim); box-shadow: inset 0 -2px 0 transparent; }
 .ribbon .rb-tabs [role="tab"][aria-selected="true"] { color: var(--text); background: transparent; box-shadow: inset 0 -2px 0 var(--accent); }
 /* 상황 탭(도형 서식 · 표): 글자색은 다른 탭과 같고, 위쪽 가는 강조 띠로 가른다. 고른 탭의 밑줄과 다투지 않게 */

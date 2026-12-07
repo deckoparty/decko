@@ -77,6 +77,7 @@ import { AnimationsTab, DesignTab, DrawTab, PlaybackTab, ReviewTab, ShowTab, Tra
 import { TableDesignTab, TableLayoutTab, TEXT_DIRS } from "./TableTabs";
 import { HScroll } from "./HScroll";
 import { useGlide } from "../lib/glide";
+import { openTalk, PanelIcon, useTalkFold } from "./talkFold";
 import { pickedIds } from "../lib/railSel";
 
 export interface SelInfo {
@@ -407,6 +408,7 @@ export const Ribbon = memo(function Ribbon({ win, info, placing, off }: { win: R
 	const setTab = useRibbon((s) => s.setTab);
 	const mini = useRibbon((s) => s.mini);
 	const setMini = useRibbon((s) => s.setMini);
+	const talkFolded = useTalkFold((s) => s.folded);
 	const vars = useThemeVars();
 	const [mark, setMark] = useState("#FFFF00");
 	const [peek, setPeek] = useState(false);
@@ -463,14 +465,22 @@ export const Ribbon = memo(function Ribbon({ win, info, placing, off }: { win: R
 
 	return (
 		<div ref={ref} className={"ribbon dock" + (mini ? " mini" : "") + (peek ? " peek" : "")} role="toolbar" aria-label={t("rbRibbon")}>
-			<div className="rb-tabs" role="tablist">
+			<div className="rb-tabs">
+				<div className="rb-tablist" role="tablist">
 				{tabs.map(([k, label], i) => (
 					<button key={k} id={`rb-tab-${k}`} role="tab" className={k === "shape" || k === "picture" || k === "zoom" || k === "table" || k === "tableLayout" || k === "chart" || k === "playback" ? "ctx" : undefined} aria-selected={open && tab === k} aria-controls="rb-panel" tabIndex={tab === k ? 0 : -1}
 						title={t("rbTabHint")} onMouseDown={hold} onClick={() => go(k)} onDoubleClick={flip} onKeyDown={(e) => arrow(e, i)}>{t(label)}</button>
 				))}
-				<button className="rb-fold" onMouseDown={hold} onClick={flip} title={`${mini ? t("rbExpand") : t("rbCollapse")} (Ctrl+F1)`} aria-label={mini ? t("rbExpand") : t("rbCollapse")} aria-expanded={!mini}>
-					<Icon d={mini ? "M4 6l4 4 4-4" : "M4 10l4-4 4 4"} />
-				</button>
+				</div>
+				{/* 2026.12.07 : 대화 여닫기를 위 화살표 옆에 둔다. 대화 머리에 두면 그 단추 하나로 머리 줄이 따로 섰다 */}
+				<span className="rb-end">
+					<button className="rb-fold" onMouseDown={hold} onClick={flip} title={`${mini ? t("rbExpand") : t("rbCollapse")} (Ctrl+F1)`} aria-label={mini ? t("rbExpand") : t("rbCollapse")} aria-expanded={!mini}>
+						<Icon d={mini ? "M4 6l4 4 4-4" : "M4 10l4-4 4 4"} />
+					</button>
+					<button className="rb-fold talk-side" onMouseDown={hold} onClick={() => { if (useTalkFold.getState().folded) openTalk(false); else useTalkFold.getState().set(true); }} title={`${talkFolded ? t("talkOpen") : t("talkFold")} (Ctrl+B)`} aria-label={talkFolded ? t("talkOpen") : t("talkFold")} aria-expanded={!talkFolded}>
+						<PanelIcon open={!talkFolded} />
+					</button>
+				</span>
 			</div>
 			{/* 넘치면 옆으로 민다 — 기본 스크롤바 대신 얇은 띄운 막대 · 가장자리 화살표 (HScroll.tsx · 2026.12.01) */}
 			{(open || closing) && (

@@ -15,7 +15,7 @@
 import { urlOk } from "../lib/urlAsk";
 import { Fragment, memo, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { create } from "zustand";
+import { openTalk, useTalkFold } from "./talkFold";
 import { open as pickFiles } from "@tauri-apps/plugin-dialog";
 import { api, deckUrl, join } from "../lib/api";
 import { type AppCmd, appCmd } from "../lib/appCmd";
@@ -37,10 +37,12 @@ import { bindKey, inPool, isMine, me, sessionBy, type Turn, useDeck, usePinHot, 
 import { slideSize } from "../lib/deck";
 import { MARK_GLYPH, pointed } from "../lib/markup";
 import { HScroll } from "./HScroll";
+import { useGlide } from "../lib/glide";
 import { noteDraft } from "../lib/updater";
 import { appWindow, remote } from "../lib/transport";
 import { useCollab, useMine, usePool, useRole } from "../lib/collab";
 import { TALK_PAGE, nearTalkTop, talkTail } from "../lib/talkTail";
+export { openTalk, PanelIcon, useTalkFold } from "./talkFold";
 
 /** 이 화면의 세션 묶음 (2026.11.27) — 소유자가 세션 공유를 켜지 않았으면 내 묶음의 세션만 보이고, 지금 대화도 그 안에서.
  *  지금 대화(talkKey)가 묶음 밖이면(소유자 것을 처음 받았을 때) 묶음의 마지막 세션으로 본다 */
@@ -58,31 +60,14 @@ function usePoolSessions() {
 	return { pool, sessions, talkKey, all, ownerOf };
 }
 
-/** 사이드바 접힘 — 보는 사람의 편의라 이 PC 에만 남긴다. seen 은 접을 때 본 마지막 턴(그 뒤 끝난 턴이 「새 답」) */
-interface Fold { folded: boolean; seen: string | null; set: (v: boolean) => void }
-const FOLD_KEY = "decko.talk.folded";
-export const useTalkFold = create<Fold>()((set) => ({
-	folded: (() => { try { return localStorage.getItem(FOLD_KEY) === "1"; } catch { return false; } })(),
-	seen: null,
-	set: (v) => {
-		// 접는 순간 끝나 있는 마지막 턴을 본 것으로 친다. 도는 중이면 비워 두어 끝나면 「새 답」이 된다
-		const last = useDeck.getState().turns.at(-1);
-		set({ folded: v, seen: v && last && last.status !== "running" ? last.id : null });
-		try { localStorage.setItem(FOLD_KEY, v ? "1" : "0"); } catch {}
-	},
-}));
-/** 펴고 요청칸에 손을 둔다. 「/」 · 등뼈의 핀 수 · 쪽 언급이 부른다 */
-export function openTalk(focus = true) {
-	if (useTalkFold.getState().folded) useTalkFold.getState().set(false);
-	if (focus) requestAnimationFrame(() => document.querySelector<HTMLTextAreaElement>(".composer textarea")?.focus());
-}
-
 export default function Talk() {
 	const t = useT();
 	const all = useDeck((s) => s.turns);
 	const { pool, sessions, talkKey, all: allSessions, ownerOf } = usePoolSessions();
 	const versions = useDeck((s) => s.versions);
 	const folded = useTalkFold((s) => s.folded);
+	// 접히는 동안은 본문을 바로 내리지 않는다 — 칸이 줄어드는 동안 글이 남았다가 걷힌다 (app.css .work.glide)
+	const glide = useGlide(String(folded));
 	const [list, setList] = useState(false);
 	// 「설정 › 협업」을 켰을 때만 세션을 나눠 보인다. 꺼져 있으면 전처럼 대화 하나
 	const team = useSettings((x) => x.s.collab.on);
@@ -140,13 +125,11 @@ export default function Talk() {
 	return (
 		<aside className={"talk" + (folded ? " folded" : "")} aria-label={t("talk")}>
 			{folded && <Spine />}
-			{/* 접혀도 내리지 않는다 — 요청칸의 쓰던 글 · 첨부 · 고르기 상태를 잃지 않게 숨기기만 한다 */}
-			<div className="talk-body" hidden={folded}>
+			{/* 접혀도 내리지 않는다 — 요청칸의 쓰던 글 · 첨부 · 고르기 상태를 잃지 않게 숨기기만 한다.
+			    줄어드는 동안(glide)은 숨기지 않는다. 바로 숨기면 칸만 텅 빈 채 줄어 뚝 끊긴다 */}
+			<div className="talk-body" hidden={folded && !glide}>
 				<header className="talk-head">
-					{/* 2026.12.03 : 접기를 머리 오른쪽 끝에서 왼쪽 끝(무대 쪽)으로 옮겼다. 접힌 등뼈의 펴기와 같은 가장자리에 선다. 오른쪽 끝은 「새 대화」와 붙어 눈에 덜 띄었다 */}
-					<button className="talk-fold" onClick={() => useTalkFold.getState().set(true)} aria-expanded={true} title={`${t("talkFold")} (Ctrl+B)`} aria-label={t("talkFold")}>
-						<PanelIcon open />
-					</button>
+					{/* 2026.12.07 : 접기 단추를 대화 머리에서 뺐다. 단추 하나가 머리 줄을 따로 만들었고, 리본을 접는 위 화살표 옆에 둔다 (Ribbon.tsx) */}
 					{/* 지금 보는 대화 — 누르면 대화 목록(지난 대화로 돌아간다). 대화가 하나뿐이면 이름만 */}
 					{talkKey && sessions.length > 1 ? (
 						<button className={"talk-sess" + (list ? " on" : "")} onClick={() => setList(!list)} aria-expanded={list} title={t("sessionList")}>
@@ -183,21 +166,11 @@ export default function Talk() {
 	);
 }
 
-/** 오른쪽 판 아이콘 — 열림이면 판을 밀어 닫는 쪽(»), 닫힘이면 꺼내는 쪽(«) */
-function PanelIcon({ open }: { open?: boolean }) {
-	return (
-		<svg width="16" height="16" viewBox="0 0 16 16" aria-hidden>
-			<rect x="1.75" y="2.75" width="12.5" height="10.5" rx="2" fill="none" stroke="currentColor" strokeWidth="1.3" />
-			<path d="M10 3v10" stroke="currentColor" strokeWidth="1.3" />
-			<path d={open ? "M5 6.2 6.8 8 5 9.8" : "M6.8 6.2 5 8l1.8 1.8"} fill="none" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" strokeLinejoin="round" />
-		</svg>
-	);
-}
-
-/** 접힌 대화의 44px 등뼈. 위에서 아래로: 펴기 · 판 마디(새 판이 아래, 누르면 그 판 보기) · 도는 중/새 답 · 핀 수.
+/** 접힌 대화의 44px 등뼈. 위에서 아래로: 판 마디(새 판이 아래, 누르면 그 판 보기) · 도는 중/새 답 · 핀 수.
  *  접어 둔 사람이 여기서 내리는 판단은 하나다. 「Claude 가 끝났나, 지금 볼까」. 그 밖의 것은 펴서 본다.
  *  2026.12.03 : 맨 아래 「요청 쓰기」 연필을 뺐다. 펴기와 다른 것은 요청칸에 바로 손을 두는 것뿐이었고, 그 일은 「/」 가 한다.
- *  2026.12.03 : 도는 점 · 새 답 · 마디에 올리면 엿보기 카드가 뜬다. 요청과 답 첫머리를 펴지 않고 읽는다. 도는 턴은 거기서 멈춘다 */
+ *  2026.12.03 : 도는 점 · 새 답 · 마디에 올리면 엿보기 카드가 뜬다. 요청과 답 첫머리를 펴지 않고 읽는다. 도는 턴은 거기서 멈춘다
+ *  2026.12.07 : 맨 위 펴기를 뺐다. 리본을 접는 위 화살표 옆에 있다 (Ribbon.tsx). Ctrl+B 도 그대로다 */
 function Spine() {
 	const t = useT();
 	const turns = useDeck((s) => s.turns);
@@ -213,9 +186,6 @@ function Spine() {
 	return (
 		<nav className="spine" aria-label={t("talk")}
 			onDragOver={(e) => { if (e.dataTransfer.types.includes(SLIDE_MIME)) openTalk(false); }}>
-			<button className="sp-btn" onClick={() => openTalk(false)} aria-expanded={false} title={`${t("talkOpen")} (Ctrl+B)`} aria-label={t("talkOpen")}>
-				<PanelIcon />
-			</button>
 			<ol className="sp-thread">
 				{nodes.map((x) => {
 					const v = x.version!;
