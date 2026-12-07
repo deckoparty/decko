@@ -440,6 +440,7 @@ const fsSeen = new Map<string, number>();
 /** 바뀐 파일(덱 폴더 기준 상대 경로) → 목차 · 쪽 그림 · 무대 창 · 서식을 다시 읽힌다. 폴더 감시(deck-fs)와 턴 얹기 뒤 확인이 함께 쓴다 */
 async function filesChanged(get: () => S, set: Setter, paths: string[]) {
 	// 라이브 문서나 그것이 쓰는 그림이 바뀌면 기억해 둔 라이브 요소 그림을 버린다. 다음 쪽 그림이 지금 모습을 새로 찍는다 (thumbs.ts liveAsk)
+	dropSlideTexts(get().dir, paths);
 	if (paths.some((p) => (p.startsWith("assets/") && !p.startsWith("assets/fonts/")) || p.startsWith("live/"))) dropLiveShots();
 	if (paths.includes("deck.json")) {
 		try { const d = await readDeck(get().dir); if (!sameDeck(get().deck, d)) set({ deck: d }); } catch { /* 쓰는 도중 — 다음 사건에서 다시 읽는다 */ }
@@ -448,8 +449,7 @@ async function filesChanged(get: () => S, set: Setter, paths: string[]) {
 	// 컴포넌트 원본이 바뀌었으면 인스턴스를 맞춘다 (components.ts · 2026.12.03)
 	compsChanged(get, paths);
 	// 무대 창이 이미 그려 둔 손 편집만 쓴 쪽 파일 — 쪽 그림(rev)은 새로 하되 무대 창은 다시 읽지 않는다 (liveOut)
-	const quiet = new Set<string>();
-	for (const p of paths) if (await isLiveWrite(get().dir, p)) quiet.add(p);
+	const quiet = new Set((await Promise.all(paths.map(async (p) => (await isLiveWrite(get().dir, p) ? p : "")))).filter(Boolean));
 	// 그림 · 라이브 요소는 여러 쪽이 쓸 수 있다. 쓰는 쪽만 다시 그린다 (slidesUsing)
 	const id = get().id;
 	const shared = paths.filter((p) => (p.startsWith("assets/") && !p.startsWith("assets/fonts/")) || p.startsWith("live/"));
@@ -483,6 +483,32 @@ async function filesChanged(get: () => S, set: Setter, paths: string[]) {
  *  (쪽 하나 0.5~1.4초 · 그동안 앱이 버벅인다) 만드는 동안 화면이 무거웠다. 이제 그 파일 경로가 든 쪽만 다시 그린다.
  *  서식 · 마스터 · 레이아웃 · 라이브 문서가 쓰는 파일이면 어느 쪽에 걸리는지 몰라 전처럼 모두. 아무도 안 쓰는 새 파일이면 없다.
  *  그 파일을 쓰는 쪽은 뒤이어 쪽 파일이 바뀌며 다시 그려진다 */
+/** 쪽 · 서식 · 레이아웃 · 라이브 문서 글. 그림이 연달아 들어와도 안 바뀐 파일은 다시 읽지 않는다.
+ *  파일이 바뀌면 filesChanged 가 그 경로를 지우고, 덱을 닫으면 모두 지운다 */
+const slideTexts = new Map<string, string>();
+const textKey = (dir: string, rel: string) => `${dir}\0${rel}`;
+export function dropSlideTexts(dir: string, paths?: string[]) {
+	if (!dir) return;
+	if (!paths) {
+		const p = `${dir}\0`;
+		for (const k of slideTexts.keys()) if (k.startsWith(p)) slideTexts.delete(k);
+		return;
+	}
+	for (const rel of paths) slideTexts.delete(textKey(dir, rel));
+}
+async function cachedText(dir: string, rel: string): Promise<string> {
+	const k = textKey(dir, rel);
+	const hit = slideTexts.get(k);
+	if (hit != null) return hit;
+	try {
+		const t = await api.readText(dir, rel);
+		slideTexts.set(k, t);
+		return t;
+	} catch {
+		return "";
+	}
+}
+
 export async function slidesUsing(dir: string, deck: Deck, paths: string[]): Promise<Set<string> | "all"> {
 	// 쪽 HTML 은 ../assets/a b.png 처럼 그대로 쓰거나 ../assets/a%20b.png 처럼 인코딩해 쓴다
 	const uses = (text: string) => paths.some((p) => text.includes(p) || text.includes(encodeURI(p)));
@@ -490,10 +516,18 @@ export async function slidesUsing(dir: string, deck: Deck, paths: string[]): Pro
 	for (const sub of ["layouts", "live"]) {
 		for (const [n] of await api.list(dir, sub).catch(() => [] as [string, number, number][])) if (/\.(html?|css|svg|js)$/i.test(n)) others.push(`${sub}/${n}`);
 	}
-	const read = (f: string) => api.readText(dir, f).catch(() => "");
-	if ((await Promise.all(others.map(read))).some(uses)) return "all";
-	const texts = await Promise.all(deck.slides.map((s) => read(s.file)));
+	if ((await Promise.all(others.map((f) => cachedText(dir, f)))).some(uses)) return "all";
+	const texts = await Promise.all(deck.slides.map((s) => cachedText(dir, s.file)));
 	return new Set(deck.slides.filter((_, i) => uses(texts[i])).map((s) => s.file));
+}
+
+/** 판 끝이 그대로면 변경 기록 전체를 다시 읽지 않는다. n 은 첫 부모 커밋 수라 목록 길이와 같다 (vcs.rs) */
+export function sameTip(cur: Commit[], head: Commit[]): boolean {
+	const a = cur[0], b = head[0];
+	if (!a || !b) return !a && !b;
+	if (a.hash !== b.hash || a.n !== b.n || cur.length !== b.n || a.tags.length !== b.tags.length) return false;
+	for (let i = 0; i < a.tags.length; i++) if (a.tags[i] !== b.tags[i]) return false;
+	return true;
 }
 
 /** 덱을 연 직후 delay 만큼은 기다렸다가, 그 다음 빈 틈에 돌린다. 바로 빈 틈을 보면 첫 그림과 겹친다 */
@@ -1705,7 +1739,8 @@ export const useDeck = create<S>()((set, get) => ({
 			while (get().running) await new Promise((r) => setTimeout(r, 200));
 		}
 		clearTimeout(directTimer);
-		const { id } = get();
+		const { id, dir } = get();
+		dropSlideTexts(dir);
 		if (id) await api.close(id).catch(() => {});
 		if (id && !remote) await api.windowClaim(null).catch(() => {});
 		pollVoters = {};
@@ -2303,9 +2338,14 @@ export const useDeck = create<S>()((set, get) => ({
 	refreshVersions: async () => {
 		const { dir } = get();
 		if (!dir) return;
-		// 같은 목록이면 넣지 않는다 (2026.11.30) — 새 객체로 바뀌면 판을 단 턴마다 다시 그려지고, 공유 중이면 목록을 통째로 다시 보낸다
-		const versions = await api.log(dir).catch(() => []);
-		if (JSON.stringify(versions) !== JSON.stringify(get().versions)) set({ versions });
+		// 같은 목록이면 넣지 않는다 (2026.11.30) — 새 객체로 바뀌면 판을 단 턴마다 다시 그려지고, 공유 중이면 목록을 통째로 다시 보낸다.
+		// 2026.12.07 : 끝이 그대로면 기록 전체를 읽지 않는다. 손 편집이 잠잠해질 때마다 전체 기록을 다시 읽고 있었다
+		const head = await api.log(dir, 1).catch(() => [] as Commit[]);
+		if (get().dir !== dir) return;
+		if (!sameTip(get().versions, head)) {
+			const versions = await api.log(dir).catch(() => []);
+			if (get().dir === dir && JSON.stringify(versions) !== JSON.stringify(get().versions)) set({ versions });
+		}
 		// 명부도 판과 함께 바뀐다(명부 고치기 · 받은 변경 파일) : 담당과 공유 중인 사람의 권한을 다시 맞춘다
 		await refreshRoster(get, set);
 	},
