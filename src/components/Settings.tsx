@@ -14,7 +14,6 @@ import { themeCss, themeVars } from "../lib/deck";
 import fontUrl from "pretendard/dist/web/variable/woff2/PretendardVariable.woff2?url";
 import { type Engine, ENGINE_INSTALL, ENGINE_NAME, ENGINES, type EngineCli, type ImageProvider, LEVELS, type Level, type Template, BASIC, templateId, useSettings } from "../lib/settings";
 import { freshPresets, sampleIdOf, sampleText } from "../lib/presets";
-import { styleSampleId, styleSampleTitle } from "../lib/stylePresets";
 import { editTemplateLayouts, startNew } from "../lib/flows";
 import { addPreset, addTemplateFromPath, freeName, saveTemplateFile, TEMPLATE_EXT } from "../lib/templates";
 import { useDeck } from "../lib/store";
@@ -542,10 +541,9 @@ function Templates({ onClose }: { onClose: () => void }) {
 	const listRef = useRef<HTMLDivElement>(null);
 	const hit = (x: Template) => !q.trim() || x.name.toLowerCase().includes(q.trim().toLowerCase());
 	const mine = s.templates.filter(hit);
-	const styles = recs.filter((x) => styleSampleId(x.id) && hit(x));
-	const samples = recs.filter((x) => !styleSampleId(x.id) && hit(x));
-	const order = [...mine, ...styles, ...samples];
-	const coverTitle = (x: Template) => styleSampleTitle(x.id, s.lang) ?? sampleText(x.id, s.lang)?.title ?? t("tplSampleTitle");
+	const samples = recs.filter(hit);
+	const order = [...mine, ...samples];
+	const coverTitle = (x: Template) => sampleText(x.id, s.lang)?.title ?? t("tplSampleTitle");
 	const focusPicked = () => requestAnimationFrame(() => listRef.current?.querySelector<HTMLElement>('[aria-selected="true"]')?.focus());
 	// 고른 줄이 목록 밖에 있으면 보이게 — 열린 덱의 템플릿부터 보일 때 · ↑↓ 로 옮길 때
 	useEffect(() => { listRef.current?.querySelector('[aria-selected="true"]')?.scrollIntoView({ block: "nearest" }); }, [edit]);
@@ -590,8 +588,6 @@ function Templates({ onClose }: { onClose: () => void }) {
 				<div className="tpl-items" role="listbox" aria-label={t("templates")} ref={listRef} onKeyDown={step}>
 					<div className="tpl-group" role="presentation">{t("tplMine")}<span>{s.templates.length}</span></div>
 					{mine.map((x) => item(x, false))}
-					{styles.length > 0 && <div className="tpl-group" role="presentation">{t("tplStyles")}</div>}
-					{styles.map((x) => item(x, true))}
 					{samples.length > 0 && <div className="tpl-group" role="presentation">{t("tplSample")}</div>}
 					{samples.map((x) => item(x, true))}
 					{!order.length && <p className="note tpl-none">{t("tplNoMatch")}</p>}

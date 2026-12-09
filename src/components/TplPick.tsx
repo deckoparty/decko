@@ -17,7 +17,6 @@ import type { Template } from "../lib/settings";
 import { addTemplateFromPath, TEMPLATE_EXT } from "../lib/templates";
 import { sampleText } from "../lib/presets";
 import { NEW_SIZES, type SizeId, sizeOf, templateBase } from "../lib/formats";
-import { styleSampleTitle } from "../lib/stylePresets";
 import type { Key } from "../lib/i18n";
 import { useSettings } from "../lib/settings";
 import { useDeck } from "../lib/store";
@@ -104,7 +103,7 @@ export default function TplPick({ templates, value, def, title, used, size = { w
 					return (
 						<label key={x.id} className={"tpl-tile" + (x.id === value ? " on" : "")} style={{ width: Math.max(112, box.w) }} title={x.from ? `${x.name}\n${t("tplFrom")} ${x.from}` : x.name}>
 							<input type="radio" name="tpl-pick" value={x.id} checked={x.id === value} onChange={() => onPick(x.id)} />
-							<Cover tpl={x} title={title || styleSampleTitle(x.id, lang) || sampleText(x.id, lang)?.title || t("tplSampleTitle")} box={box} />
+							<Cover tpl={x} title={title || sampleText(x.id, lang)?.title || t("tplSampleTitle")} box={box} />
 							<span className="nm">{x.name || t("untitled")}</span>
 							{meta && <span className="meta">{meta}</span>}
 						</label>
