@@ -19,6 +19,7 @@
 import type { Settings, Template } from "./settings";
 import { SCALE } from "./settings";
 import { starterSlides } from "./starters";
+import { stylePresets, styleSampleId } from "./stylePresets";
 
 type Lang = Settings["lang"];
 interface Preset extends Omit<Template, "name" | "guide"> { name: Record<Lang, string>; guide: Record<Lang, string> }
@@ -159,16 +160,17 @@ const SAMPLES: Record<string, Record<Lang, SampleText>> = {
 export const SIZE_SAMPLE: Partial<Record<string, string>> = { square: "rec-card-square", card45: "rec-card-45", portrait: "rec-story-916" };
 
 /** 샘플 id — 샘플 자신이거나, 샘플에서 들인 내 템플릿(rec-…-꼬리)이면 그 샘플 id */
-export const sampleIdOf = (id: string) => Object.keys(SAMPLES).find((k) => id === k || id.startsWith(k + "-")) ?? null;
+export const sampleIdOf = (id: string) => styleSampleId(id) ?? Object.keys(SAMPLES).find((k) => id === k || id.startsWith(k + "-")) ?? null;
 /** 그 템플릿의 견본 글 — 없으면 null(두루 쓰는 견본 글을 쓴다) */
-export const sampleText = (id: string, lang: Lang): SampleText | null => { const k = sampleIdOf(id); return k ? SAMPLES[k][lang] : null; };
+export const sampleText = (id: string, lang: Lang): SampleText | null => { const k = sampleIdOf(id); return k ? SAMPLES[k]?.[lang] ?? null : null; };
 
 /** 지금 말의 샘플 템플릿 — 설정의 Template 꼴 그대로 */
 export function presets(lang: Lang): Template[] {
-	return PRESETS.map((p) => {
+	const samples = PRESETS.map((p) => {
 		const starter = starterSlides(p.id, lang);
 		return { ...p, scale: { ...SCALE, ...p.scale }, palette: [...p.palette], name: p.name[lang], guide: p.guide[lang], ...(starter ? { starter } : {}) };
 	});
+	return [...stylePresets(lang), ...samples];
 }
 
 /** 샘플 줄에 보일 샘플 템플릿 — 내 템플릿에 들였어도 늘 다 보인다. 샘플에 고친 값(settings.sampleEdits)을 얹는다 (2026.12.03) */

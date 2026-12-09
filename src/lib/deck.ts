@@ -19,7 +19,7 @@ import { api, join } from "./api";
 import type { Section } from "./sections";
 import type { HeaderFooter, NotesHF } from "./headerFooter";
 import { type DeckLayout, isBuiltIn, layoutFile, layoutHtml, PH_PROMPT } from "./layouts";
-import { MASTER_FILE } from "./layer";
+import { MASTER_FILE, placeholdersOnly } from "./layer";
 import type { CompRef } from "./components";
 import { fitTemplate, sameRatio } from "./formats";
 import { type Key, tNow } from "./i18n";
@@ -463,8 +463,13 @@ export async function createDeck(dir: string, title: string, s: Settings, templa
 	// 2026.12.04 : 제목이 아직 없거나 가로 16:9 가 아니면 제목 슬라이드 틀로 짓는다. 요청 글을 제목 자리에 넣지 않고(사용자),
 	//   아래 기본 표지(64px · 좌우 120px)는 1280×720 에만 맞아 세로 · 카드뉴스에서 넘쳤다. 틀은 쪽 % 와 테마 글자 크기를 쓴다
 	const wide = size.w === 1280 && size.h === 720;
+	const layouts: DeckLayout[] = (tpl.layoutList ?? []).flatMap((l) => {
+		const hasFile = !!tpl.layouts?.[l.id];
+		return hasFile || isBuiltIn(l.id) ? [{ ...l, ...(hasFile ? { file: layoutFile(l.id) } : {}) }] : [];
+	});
+	const titleLayout = tpl.layouts?.title;
 	const cover = starter ? null
-		: tpl.layouts?.title ? coverFromLayout(tpl.layouts.title, title)
+		: titleLayout ? coverFromLayout(layouts.some((l) => l.id === "title" && l.file) ? placeholdersOnly(titleLayout) : titleLayout, title)
 		: !title || !wide ? coverFromLayout(layoutHtml("title", (n) => tNow((PH_PROMPT[n] ?? "phBody") as Key)), title)
 		: null;
 	const deck: Deck = {
@@ -485,18 +490,9 @@ export async function createDeck(dir: string, title: string, s: Settings, templa
 	else await api.writeText(dir, `slides/${id}.html`, slideHtml(`<section class="slide" style="display:flex;flex-direction:column;justify-content:center;padding:0 120px">
 	<h1 style="font-size:64px;font-weight:700;letter-spacing:-0.02em">${escapeHtml(title)}</h1>
 </section>`, s.lang));
-	// 템플릿이 레이아웃 목록을 주면 덱 레이아웃으로 (「슬라이드 마스터 › 템플릿으로 저장」 · 2026.12.02). 새로 만든 틀은 파일로 옮겨 둔다 —
-	// 템플릿을 지우거나 고쳐도 이 덱의 틀은 그대로 남아야 한다. 기본 틀을 고친 HTML 은 템플릿에서 읽는다(지금까지와 같다)
-	if (tpl.layoutList?.length) {
-		const layouts: DeckLayout[] = [];
-		for (const l of tpl.layoutList) {
-			const html = tpl.layouts?.[l.id];
-			if (!isBuiltIn(l.id) && !html) continue;
-			if (!isBuiltIn(l.id) && html) await api.writeText(dir, layoutFile(l.id), slideHtml(html, s.lang));
-			layouts.push({ id: l.id, ...(l.name ? { name: l.name } : {}), ...(!isBuiltIn(l.id) ? { file: layoutFile(l.id) } : {}) });
-		}
-		if (layouts.length) deck.layouts = layouts;
-	}
+	// 명시한 틀의 디자인을 덱에 복사해 설정을 지우거나 공유해도 유지한다. 장식은 레이아웃 층에 한 번만 둔다.
+	for (const l of layouts) if (l.file) await api.writeText(dir, l.file, slideHtml(tpl.layouts![l.id]!, s.lang));
+	if (layouts.length) deck.layouts = layouts;
 	if (tpl.master) {
 		await api.writeText(dir, MASTER_FILE, slideHtml(tpl.master, s.lang));
 		deck.master = MASTER_FILE;

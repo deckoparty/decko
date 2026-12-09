@@ -14,6 +14,7 @@ import { themeCss, themeVars } from "../lib/deck";
 import fontUrl from "pretendard/dist/web/variable/woff2/PretendardVariable.woff2?url";
 import { type Engine, ENGINE_INSTALL, ENGINE_NAME, ENGINES, type EngineCli, type ImageProvider, LEVELS, type Level, type Template, BASIC, templateId, useSettings } from "../lib/settings";
 import { freshPresets, sampleIdOf, sampleText } from "../lib/presets";
+import { styleSampleId, styleSampleTitle } from "../lib/stylePresets";
 import { editTemplateLayouts, startNew } from "../lib/flows";
 import { addPreset, addTemplateFromPath, freeName, saveTemplateFile, TEMPLATE_EXT } from "../lib/templates";
 import { useDeck } from "../lib/store";
@@ -477,6 +478,25 @@ function Templates({ onClose }: { onClose: () => void }) {
 		const p = await save({ defaultPath: `${x.name}.${TEMPLATE_EXT}`, filters: [{ name: t("templates"), extensions: [TEMPLATE_EXT] }] });
 		if (p) await saveTemplateFile(x, p).then(() => notify(p.split(/[\\/]/).pop()!), (e) => notify(String(e), "err"));
 	};
+	const importGuide = async () => {
+		try {
+			const p = await open({ filters: [{ name: "Markdown", extensions: ["md"] }] });
+			if (typeof p !== "string") return;
+			const guide = new TextDecoder("utf-8", { fatal: true }).decode(await api.absReadBytes(p));
+			if (!guide.trim()) { notify(t("tplGuideEmpty"), "err"); return; }
+			if (sh.guide.trim() && !(await ask(t("tplGuideReplace"), { title: t("tplGuideImport"), okLabel: t("tplGuideImport"), cancelLabel: t("cancel") }))) return;
+			put({ guide });
+		} catch (e) { notify(String(e), "err"); }
+	};
+	const exportGuide = async () => {
+		try {
+			const p = await save({ defaultPath: "DESIGN.md", filters: [{ name: "Markdown", extensions: ["md"] }] });
+			if (p) {
+				await api.absWriteBytes(p, new TextEncoder().encode(sh.guide));
+				notify(p.split(/[\\/]/).pop()!);
+			}
+		} catch (e) { notify(String(e), "err"); }
+	};
 	const useForNew = (id: string) => set((x) => ({ ...x, template: id }));
 	const putLevel = (l: Level, p: Partial<Template["scale"][Level]>) => put({ scale: { ...sh.scale, [l]: { ...sh.scale[l], ...p } } });
 	const lvName: Record<Level, Key> = { display: "lvDisplay", title: "lvTitle", subtitle: "lvSubtitle", body: "lvBody", caption: "lvCaption" };
@@ -522,8 +542,10 @@ function Templates({ onClose }: { onClose: () => void }) {
 	const listRef = useRef<HTMLDivElement>(null);
 	const hit = (x: Template) => !q.trim() || x.name.toLowerCase().includes(q.trim().toLowerCase());
 	const mine = s.templates.filter(hit);
-	const samples = recs.filter(hit);
-	const order = [...mine, ...samples];
+	const styles = recs.filter((x) => styleSampleId(x.id) && hit(x));
+	const samples = recs.filter((x) => !styleSampleId(x.id) && hit(x));
+	const order = [...mine, ...styles, ...samples];
+	const coverTitle = (x: Template) => styleSampleTitle(x.id, s.lang) ?? sampleText(x.id, s.lang)?.title ?? t("tplSampleTitle");
 	const focusPicked = () => requestAnimationFrame(() => listRef.current?.querySelector<HTMLElement>('[aria-selected="true"]')?.focus());
 	// 고른 줄이 목록 밖에 있으면 보이게 — 열린 덱의 템플릿부터 보일 때 · ↑↓ 로 옮길 때
 	useEffect(() => { listRef.current?.querySelector('[aria-selected="true"]')?.scrollIntoView({ block: "nearest" }); }, [edit]);
@@ -543,8 +565,8 @@ function Templates({ onClose }: { onClose: () => void }) {
 				{/* 크기를 정한 템플릿(카드뉴스 · 세로)은 16:9 칸 가운데에 제 비율로 (2026.12.04) */}
 				{/* 16:9 가 아닌 템플릿(이력서 · A4 세로 · 9:16 · 4:5 · 정사각)은 가로 칸에 작게 넣지 않고 그 모양 표지 그대로. 칸 양옆이 검게 남았다 (2026.12.04 · 사용자) */}
 				{x.size && !sameRatio(x.size, { w: 16, h: 9 })
-					? <span className="tpl-thumb tall" aria-hidden style={{ width: Math.round(coverBox(x.size).w * TALL_K) }}><span className="tpl-tile" style={{ width: coverBox(x.size).w }}><Cover tpl={x} title={sampleText(x.id, s.lang)?.title ?? t("tplSampleTitle")} box={coverBox(x.size)} /></span></span>
-					: <span className="tpl-thumb" aria-hidden><span className="tpl-tile"><Cover tpl={x} title={sampleText(x.id, s.lang)?.title ?? t("tplSampleTitle")} box={x.size ? coverBox(x.size, { w: 184, h: 104 }) : undefined} /></span></span>}
+					? <span className="tpl-thumb tall" aria-hidden style={{ width: Math.round(coverBox(x.size).w * TALL_K) }}><span className="tpl-tile" style={{ width: coverBox(x.size).w }}><Cover tpl={x} title={coverTitle(x)} box={coverBox(x.size)} /></span></span>
+					: <span className="tpl-thumb" aria-hidden><span className="tpl-tile"><Cover tpl={x} title={coverTitle(x)} box={x.size ? coverBox(x.size, { w: 184, h: 104 }) : undefined} /></span></span>}
 				<span className="txt">
 					<span className="nm">{x.name || t("untitled")}</span>
 					{meta && <span className="meta">{meta}</span>}
@@ -568,6 +590,8 @@ function Templates({ onClose }: { onClose: () => void }) {
 				<div className="tpl-items" role="listbox" aria-label={t("templates")} ref={listRef} onKeyDown={step}>
 					<div className="tpl-group" role="presentation">{t("tplMine")}<span>{s.templates.length}</span></div>
 					{mine.map((x) => item(x, false))}
+					{styles.length > 0 && <div className="tpl-group" role="presentation">{t("tplStyles")}</div>}
+					{styles.map((x) => item(x, true))}
 					{samples.length > 0 && <div className="tpl-group" role="presentation">{t("tplSample")}</div>}
 					{samples.map((x) => item(x, true))}
 					{!order.length && <p className="note tpl-none">{t("tplNoMatch")}</p>}
@@ -600,11 +624,29 @@ function Templates({ onClose }: { onClose: () => void }) {
 							{peek && s.sampleEdits?.[peek.id] && <button className="tpl-reset" onClick={() => set((x) => { const { [peek.id]: _, ...rest } = x.sampleEdits || {}; return { ...x, sampleEdits: rest }; })} title={t("tplRecResetHint")}>{t("tplRecReset")}</button>}
 						</div>
 					</div>
-					<div className="tpl-side" title={t("tplPreviewNote")} aria-label={t("tplPreview")}>{sh.original ? <span className="specimen orig"><Cover tpl={sh} title={sh.name} /></span> : sh.size && sh.size.h > sh.size.w && sh.starter?.length ? <TallPreview sh={sh} /> : <Specimen sh={sh} />}</div>
+					<div className="tpl-side" title={t("tplPreviewNote")} aria-label={t("tplPreview")}>
+						{sh.original || sh.layouts?.title ? <span className="specimen orig"><Cover tpl={sh} title={sh.original ? sh.name : coverTitle(sh)} box={sh.original ? undefined : coverBox(templateBase(sh), { w: 192, h: 108 })} /></span>
+							: sh.size && sh.size.h > sh.size.w && sh.starter?.length ? <TallPreview sh={sh} /> : <Specimen sh={sh} />}
+					</div>
 				</div>
 				{!!sh.starter?.length && <StarterStrip sh={sh} />}
 
 				<div className="tpl-form">
+					<section>
+						<h4>{t("tplClaude")}</h4>
+						<div className="tpl-guide">
+							<textarea className="field" rows={7} placeholder={t("guideHint")} value={sh.guide} onChange={(e) => put({ guide: e.target.value })} aria-label={t("guide")} aria-describedby="tpl-guide-note" />
+							<span className="note" id="tpl-guide-note">{t("tplClaudeLead")}</span>
+							<div className="tpl-guide-actions">
+								<button className="ghost" onClick={() => void importGuide()}>{t("tplGuideImport")}…</button>
+								<button className="ghost" onClick={() => void exportGuide()} disabled={!sh.guide.trim()}>{t("tplGuideExport")}…</button>
+							</div>
+						</div>
+						<Row k={t("imageStyle")}>
+							<input className="field" placeholder="flat editorial illustration, muted palette" value={sh.imageStyle} onChange={(e) => put({ imageStyle: e.target.value })} aria-label={t("imageStyle")} />
+							{s.image.provider === "svg" && <span className="note">{t("imageStyleSvg")}</span>}
+						</Row>
+					</section>
 					<section>
 						<h4>{t("font")}</h4>
 						<Row k={t("lvBody")}>
@@ -659,17 +701,6 @@ function Templates({ onClose }: { onClose: () => void }) {
 						<Row k={t("stroke")}><div className="range"><input type="range" min={0.5} max={4} step={0.5} value={sh.stroke} onChange={(e) => put({ stroke: +e.target.value })} /><span>{sh.stroke}px</span></div></Row>
 						<Row k={t("shadow")}><Seg value={sh.shadow} options={[{ v: "none", label: t("none") }, { v: "soft", label: t("soft") }]} onChange={(shadow) => put({ shadow })} /></Row>
 						<Row k={t("iconStyle")}><Seg value={sh.icon} options={[{ v: "line", label: t("line") }, { v: "solid", label: t("solid") }]} onChange={(icon) => put({ icon })} /></Row>
-					</section>
-					<section>
-						<h4>{t("tplClaude")}</h4>
-						<Row k={t("guide")}>
-							<textarea className="field" rows={5} placeholder={t("guideHint")} value={sh.guide} onChange={(e) => put({ guide: e.target.value })} aria-label={t("guide")} />
-							<span className="note">{t("tplClaudeLead")}</span>
-						</Row>
-						<Row k={t("imageStyle")}>
-							<input className="field" placeholder="flat editorial illustration, muted palette" value={sh.imageStyle} onChange={(e) => put({ imageStyle: e.target.value })} aria-label={t("imageStyle")} />
-							{s.image.provider === "svg" && <span className="note">{t("imageStyleSvg")}</span>}
-						</Row>
 					</section>
 				</div>
 			</div>

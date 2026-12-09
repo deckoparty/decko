@@ -1500,6 +1500,10 @@ span.node.head:hover { color: var(--bg); background: var(--text); box-shadow: no
 .tpl-head { display: flex; align-items: baseline; gap: 14px; font-size: 12px; color: var(--faint); }
 .tpl-head button { font-size: 12px; color: var(--faint); text-decoration: underline; text-underline-offset: 3px; text-decoration-color: var(--hair-2); }
 .tpl-head button:hover { color: var(--text); }
+.tpl-nav { align-self: center; margin-left: auto; display: flex; gap: 4px; }
+.tpl-nav button { display: grid; place-items: center; width: 26px; height: 24px; color: var(--dim); border-radius: var(--r-ctl); }
+.tpl-nav button:not([aria-disabled="true"]):hover { background: var(--raise-2); }
+.tpl-nav button[aria-disabled="true"] { opacity: .35; cursor: default; }
 .tpl-row { display: flex; gap: 16px; overflow-x: auto; padding: 4px 4px 6px; margin: -4px -4px 0; }
 .tpl-tile { flex: none; width: 184px; display: grid; gap: 3px; align-content: start; text-align: left; cursor: pointer; }
 .tpl-tile input { position: absolute; opacity: 0; pointer-events: none; }
@@ -3084,10 +3088,11 @@ textarea.field { height: auto; padding: 8px 10px; line-height: 1.5; resize: vert
 .tpl-form .row { grid-template-columns: 84px minmax(0, 1fr); padding: 7px 0; border-bottom: 0; }
 .tpl-form .row > .k { padding-top: 0 !important; }
 .tpl-form .row > .v > .note { white-space: normal; }
-/* 지침 칸은 여러 줄이라 이름을 칸 위쪽에 맞춘다. 글은 본문 글꼴로 — 고정폭 글꼴의 한글은 글자 사이가 벌어진다 */
-.tpl-form .row:has(> .v > textarea) { align-items: start; }
-.tpl-form .row:has(> .v > textarea) > .k { padding-top: 7px !important; }
-.tpl-form textarea.field { flex: none; width: 100%; resize: vertical; font: 12.5px/1.55 var(--ui); }
+.tpl-guide { display: grid; gap: 8px; min-width: 0; margin: 4px 0; }
+.tpl-guide textarea.field { width: 100%; resize: vertical; font: 12.5px/1.55 var(--ui); }
+.tpl-guide .note { white-space: normal; }
+.tpl-guide-actions { display: flex; flex-wrap: wrap; gap: 6px; }
+.tpl-guide-actions .ghost { padding: 4px 8px; }
 .tpl-num { flex: none; width: 64px; }
 .tpl-weight { flex: none; width: 76px; padding: 0 6px; }
 .tpl-eg { flex: 1; min-width: 0; overflow: hidden; white-space: nowrap; line-height: 1.2; }

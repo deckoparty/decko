@@ -59,6 +59,7 @@ cd src-tauri && cargo check
 | `src/lib/versions.ts` · `src/components/VersionLens.tsx` | 변경 비교 · 슬라이드 복원 · 변경 언급 · 비교 렌즈 |
 | `src/lib/check.ts` | 내보낸 PPTX 확인 (PowerPoint ↔ 웹) |
 | `src/lib/templates.ts` · `importPptx.ts` 의 템플릿 뽑기 | 템플릿 파일(.deckot) 주고받기 · PPTX · POTX 마스터에서 템플릿 뽑기 |
+| `src/lib/stylePresets.ts` · `stylePresets.test.ts` | 와이드 디자인 스타일: 색·글자 토큰, 한국어/영어 Markdown 가이드, 표지·본문의 편집 가능한 레이아웃. 새 덱은 틀을 `layouts/`로 복사한다. 글래스모피즘의 단색 대안은 [NN/g의 가독성·대비 원칙](https://www.nngroup.com/articles/glassmorphism/), 머터리얼의 표면 층은 [Material의 elevation](https://m3.material.io/styles/elevation/overview)을 참고했다. |
 | `src/lib/audit.ts` · `checkView.ts` · `src/components/CheckMarks.tsx` | 점검: 서식 · 배치 · 표현 규칙에 걸린 곳 찾기 (런타임 `audit` 이 잰 서식으로) · 무대 위 표시 · 여백 안내선 |
 | `src-tauri/src/fonts.rs` · `src/lib/fonts.ts` | 글꼴 맞추기: 깔린 글꼴 이름 표 읽기 · 원본 이름 별칭(`theme.css` 의 앱 구획) · 없는 글꼴 받아 깔기 |
 | `src-tauri/src/extension.rs` · `src/lib/extensions.ts` · `extHost.ts` · `src/components/Extensions.tsx` | 추가 기능: `.deckox` 받기 · 검사 · 깔기 / manifest 검사 · 권한 · Claude 로 만들기 / 격리 실행과 `decko` API / 리본 탭 · 설정 · 승인 창 |

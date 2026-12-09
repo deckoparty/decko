@@ -7,6 +7,8 @@
 //   표지 제목 자리에는 요청 글 대신 덱 제목(직접 적었거나 Claude 가 제안한 것)을 넣는다. 없으면 템플릿의 견본 글
 import { open } from "@tauri-apps/plugin-dialog";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import fontUrl from "pretendard/dist/web/variable/woff2/PretendardVariable.woff2?url";
+import { coverFromLayout, escapeHtml, themeCss } from "../lib/deck";
 import { api, deckUrl, join } from "../lib/api";
 import { SLIDE_SANDBOX } from "../lib/frames";
 import { useT } from "../lib/i18n";
@@ -14,7 +16,8 @@ import { withOld } from "../lib/legacy";
 import type { Template } from "../lib/settings";
 import { addTemplateFromPath, TEMPLATE_EXT } from "../lib/templates";
 import { sampleText } from "../lib/presets";
-import { NEW_SIZES, type SizeId, sizeOf } from "../lib/formats";
+import { NEW_SIZES, type SizeId, sizeOf, templateBase } from "../lib/formats";
+import { styleSampleTitle } from "../lib/stylePresets";
 import type { Key } from "../lib/i18n";
 import { useSettings } from "../lib/settings";
 import { useDeck } from "../lib/store";
@@ -27,6 +30,7 @@ const face = (f: string) => `"${f}", "Pretendard Variable", "Malgun Gothic", san
 
 /** 표지 상자: 폭 184 · 높이 136 안에 비율대로 (16:9 는 184×104, 1:1 은 136×136, 9:16 은 77×136) */
 const BOX = { w: 184, h: 136 };
+const WIDE_BOX = { w: W, h: 104 };
 export function coverBox(size: { w: number; h: number }, max = BOX) {
 	const r = size.w / size.h;
 	const w = Math.min(max.w, max.h * r);
@@ -59,20 +63,48 @@ export default function TplPick({ templates, value, def, title, used, size = { w
 		catch (e) { notify(String(e), "err"); }
 	};
 	const box = coverBox(size);
+	const row = useRef<HTMLDivElement>(null);
+	const [scroll, setScroll] = useState({ prev: false, next: false });
+	const syncScroll = (el: HTMLDivElement) => {
+		const prev = el.scrollLeft > 1, next = el.scrollLeft + el.clientWidth < el.scrollWidth - 1;
+		setScroll((s) => s.prev === prev && s.next === next ? s : { prev, next });
+	};
+	useLayoutEffect(() => {
+		const el = row.current!;
+		const ro = new ResizeObserver(() => syncScroll(el));
+		ro.observe(el);
+		syncScroll(el);
+		return () => ro.disconnect();
+	}, [templates.length, box.w]);
+	const browse = (direction: -1 | 1) => {
+		const el = row.current!;
+		const stride = Math.max(112, box.w) + 16;
+		el.scrollBy({ left: direction * stride * Math.max(1, Math.floor(el.clientWidth / stride)) });
+	};
 	return (
 		<div className="tpl-pick">
 			<div className="tpl-head">
 				<span id="tpl-pick-k">{t("templatePick")}</span>
 				{onManage && <button onClick={onManage}>{t("tplManage")}</button>}
+				{(scroll.prev || scroll.next) && <div className="tpl-nav">
+					{([-1, 1] as const).map((dir) => {
+						const label = t(dir === -1 ? "tplBrowsePrev" : "tplBrowseNext");
+						const available = dir === -1 ? scroll.prev : scroll.next;
+						return <button key={dir} onClick={() => available && browse(dir)} aria-disabled={!available}
+							aria-label={label} title={label} aria-controls="tpl-covers">
+							<svg width="14" height="14" viewBox="0 0 14 14" aria-hidden><path d={dir === -1 ? "M9 3 5 7l4 4" : "m5 3 4 4-4 4"} fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" /></svg>
+						</button>;
+					})}
+				</div>}
 			</div>
-			<div className="tpl-row" role="radiogroup" aria-labelledby="tpl-pick-k">
+			<div className="tpl-row" id="tpl-covers" role="radiogroup" aria-labelledby="tpl-pick-k" ref={row} onScroll={(e) => syncScroll(e.currentTarget)}>
 				{templates.map((x) => {
 					const n = used.get(x.id) || 0;
 					const meta = [samples?.has(x.id) ? t("tplSample") : "", x.id === def ? t("tplIsDefault") : "", n ? t("tplUsedN").replace("{n}", String(n)) : ""].filter(Boolean).join(" · ");
 					return (
 						<label key={x.id} className={"tpl-tile" + (x.id === value ? " on" : "")} style={{ width: Math.max(112, box.w) }} title={x.from ? `${x.name}\n${t("tplFrom")} ${x.from}` : x.name}>
 							<input type="radio" name="tpl-pick" value={x.id} checked={x.id === value} onChange={() => onPick(x.id)} />
-							<Cover tpl={x} title={title || sampleText(x.id, lang)?.title || t("tplSampleTitle")} box={box} />
+							<Cover tpl={x} title={title || styleSampleTitle(x.id, lang) || sampleText(x.id, lang)?.title || t("tplSampleTitle")} box={box} />
 							<span className="nm">{x.name || t("untitled")}</span>
 							{meta && <span className="meta">{meta}</span>}
 						</label>
@@ -179,11 +211,27 @@ export function OrigThumb({ rel, onFail }: { rel: string; onFail: () => void }) 
 	);
 }
 
+function LayoutCover({ tpl, title, box = coverBox(templateBase(tpl), WIDE_BOX) }: { tpl: Template; title: string; box?: { w: number; h: number } }) {
+	const page = templateBase(tpl);
+	const k = Math.min(box.w / page.w, box.h / page.h);
+	const font = new URL(fontUrl, location.href).href;
+	const css = themeCss(tpl, page).replace(`url("assets/fonts/PretendardVariable.woff2")`, `url("${font}")`);
+	// 템플릿 HTML은 미리보기에서 스크립트나 외부 파일을 열지 않는다.
+	const policy = `default-src 'none'; style-src 'unsafe-inline'; img-src data:; font-src ${font}`;
+	const head = title.length > 44 ? `${title.slice(0, 43)}…` : title;
+	const doc = `<!doctype html><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="${escapeHtml(policy)}"><style>${css}\nbody{overflow:hidden}[data-ph]{overflow:hidden}</style>${coverFromLayout(tpl.layouts!.title!, head)}`;
+	return <span className="cover orig" aria-hidden style={{ width: box.w, height: box.h, aspectRatio: "auto", background: tpl.paper }}>
+		<iframe sandbox="" title="" tabIndex={-1} loading="lazy" width={page.w} height={page.h} srcDoc={doc}
+			style={{ border: 0, position: "absolute", inset: 0, pointerEvents: "none", transformOrigin: "top left", transform: `translate(${(box.w - page.w * k) / 2}px, ${(box.h - page.h * k) / 2}px) scale(${k})` }} />
+	</span>;
+}
+
 /** box 를 주면 그 크기로 그린다 (처음 화면 · 고른 쪽 크기의 비율). 없으면 서식의 16:9 상자.
  *  크기를 정한 템플릿(카드뉴스 · 세로)은 글자 · 여백을 그 쪽의 짧은 변 기준으로 줄인다: 1080 쪽의 92px 제목을 1280 기준으로 줄이면 표지에서 넘친다 */
 export function Cover({ tpl, title, box }: { tpl: Template; title: string; box?: { w: number; h: number } }) {
 	const [fail, setFail] = useState(false);
 	if (tpl.original && !fail) return <span className="cover orig" aria-hidden style={box && { width: box.w, height: box.h }}><OrigThumb rel={tpl.original} onFail={() => setFail(true)} /></span>;
+	if (tpl.layouts?.title) return <LayoutCover tpl={tpl} title={title} box={box} />;
 	const k = tpl.size ? (720 / Math.min(tpl.size.w, tpl.size.h)) * K : K;
 	const pad = clamp(tpl.margin * k, 9, 16);
 	const head = tpl.headFont || tpl.font;

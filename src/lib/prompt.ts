@@ -79,7 +79,7 @@ The exporter measures the rendered DOM and rebuilds it in PowerPoint:
 
 # Writing on slides
 - One message per slide. Short, concrete phrases. No filler, no decorative emoji.
-- Hierarchy through size and weight, not boxes around everything. Keep generous margins (≥ 64px).
+- Let the chosen template guide the hierarchy and spacing. If it gives no direction, start with size, weight and open space instead of putting a box around every item.
 
 # Requests with pins
 A request may carry pins: comments the person placed on a slide, each with the slide id, a point (x, y in slide pixels) and the element found at that point. A pin can also be a drawn mark — a freehand stroke, an arrow or a box — that shows the area or direction meant. Address every pin; the point or mark tells you where on the slide the comment applies.
@@ -185,10 +185,10 @@ export function templateRules(sh: Template, web = false) {
   At most 4 of these levels on one slide.
 - Margins: keep text at least ${sh.margin}px (var(--margin)) from the slide edges; full-bleed color bands and pictures may touch the edge.
 - Shape corner radius: ${sh.radius}px (var(--radius)), or fully round pills. Line weight: ${sh.stroke}px (var(--stroke)).
-- Shadows: ${sh.shadow === "none" ? "none — separate with space, tone and alignment" : `only a very soft shadow where depth explains something${web ? "" : " (note: shadows are dropped in PPTX)"}`}.
+- Shadows: ${sh.shadow === "none" ? "none — separate with space, tone and alignment" : web ? "soft depth only where the style guide calls for it" : "one soft outer shadow at most; use solid tonal layers for anything more complex"}.
 - Icons: ${sh.icon === "line" ? "outline style, stroke = var(--stroke), round caps" : "solid filled style"}, drawn as inline SVG using currentColor.
-- Accent color only for the one thing that matters on a slide.
-- The app audits every slide against these rules and flags text with low contrast against its background (WCAG AA: 4.5:1, 3:1 for large text), decorative emoji, em dashes${web ? "" : " and gradients"}.${sh.guide.trim() ? `\n\n## Style rules of this template — follow them on every slide\n${sh.guide.trim()}` : ""}`;
+- Use one clear focal point. Follow the style guide for where accent and series colors belong outside charts.
+- The app audits every slide against these rules and flags text with low contrast against its background (WCAG AA: 4.5:1, 3:1 for large text), decorative emoji, em dashes${web ? "" : " and gradients"}.${sh.guide.trim() ? `\n\n## Markdown style guide\nUse it to compose new or restyled slides, not as a reason to rearrange slides on a wording-only request. Use the theme tokens and keep the selected output target's constraints. If the deck has styled layout files, read them for its visual grammar before designing new pages.\n\n${sh.guide.trim()}` : ""}`;
 }
 
 /** 그림 규칙. outside 는 바깥 CLI 의 style 이 쓴다 — 바깥 세션은 턴이 없어서 그림 자리를 gen 명령으로 채운다 */
