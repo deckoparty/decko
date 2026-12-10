@@ -803,7 +803,8 @@
 		// 고른 글자만 키운 뒤에도 크기 칸이 옛 값에 머물고, 이어서 크게 · 작게 · 방향키로 한 칸씩 바꾸면 그 옛 값에서 센다
 		const rg = edit && ranged() ? getSelection().getRangeAt(0) : !edit && lastRange?.el.isConnected && el.contains(lastRange.el) ? lastRange.range : null;
 		// 고른 글자가 없으면 첫 글자의 서식 — 가져온 PPTX 글은 서식이 문단 · 조각마다 붙어 있어 상자의 값은 보이는 글과 다르다 (PowerPoint 도 첫 글자 값을 보인다)
-		const rn = rangeEl(rg) || firstRun(el), ts = rn && el.contains(rn) ? css(rn) : s;
+		// 표 칸을 끌어 골랐으면 그 첫 칸의 글 (cellPick)
+		const rn = rangeEl(rg) || firstRun((tscope?.kind === "range" && rangeCells()?.[0]) || el), ts = rn && el.contains(rn) ? css(rn) : s;
 		const side = ["Top", "Right", "Bottom", "Left"].find((k) => bs["border" + k + "Style"] !== "none" && parseFloat(bs["border" + k + "Width"]) > 0);
 		// 크기 · 위치는 돌리기 전 상자로 잰다 (PowerPoint 의 크기 칸과 같다). 돌린 요소의 감싼 네모는 크기 칸에 넣으면 커진다
 		const br = posBox(b), mk = listOf(el), tb = turnOf(el);
@@ -1896,6 +1897,14 @@
 	const scopeOf = (table, td) => {
 		const g = grid(table), at = g.pos.get(td), all = [...new Set(g.map.flat())].filter(Boolean);
 		const kind = tscope?.table === table ? tscope.kind : "cell";
+		// 끌어 고른 칸 범위 — 처음 칸과 끝 칸을 품는 네모에 걸친 칸 모두 (병합 칸은 걸치기만 해도 든다)
+		if (kind === "range") {
+			const A = g.pos.get(tscope.a), B = g.pos.get(tscope.b);
+			if (!A || !B) return [td];
+			const r1 = Math.min(A.r, B.r), r2 = Math.max(A.r + tscope.a.rowSpan - 1, B.r + tscope.b.rowSpan - 1);
+			const c1 = Math.min(A.c, B.c), c2 = Math.max(A.c + tscope.a.colSpan - 1, B.c + tscope.b.colSpan - 1);
+			return all.filter((c) => { const p = g.pos.get(c); return p.r <= r2 && p.r + c.rowSpan - 1 >= r1 && p.c <= c2 && p.c + c.colSpan - 1 >= c1; });
+		}
 		if (!at || kind === "cell") return [td];
 		if (kind === "table") return all;
 		const inRows = (c) => { const p = g.pos.get(c); return p.r <= at.r + td.rowSpan - 1 && p.r + c.rowSpan - 1 >= at.r; };
@@ -1906,6 +1915,48 @@
 		for (const x of root.querySelectorAll("[data-deck-tsel]")) x.removeAttribute("data-deck-tsel");
 		if (tscope?.table?.isConnected && lastCell?.isConnected && tscope.table.contains(lastCell)) for (const c of scopeOf(tscope.table, lastCell)) c.setAttribute("data-deck-tsel", "");
 	};
+	// ── 표 칸 끌어 고르기 (2026.12.10 · 사용자: 「표를 드래그해서 한꺼번에 수정이 안 된다」) ──
+	// 고른 표(또는 고치는 칸)의 칸을 누르고 같은 표의 다른 칸으로 끌면 그 사이 네모의 칸들을 고른다 (PowerPoint 와 같다).
+	// 고른 칸에는 글자 서식(크기 · 글꼴 · 색 · 굵게 …) · 채우기, 표 탭의 칸 서식(음영 · 테두리 · 맞춤)이 한꺼번에 들어가고, Delete 는 칸 글을 비운다.
+	// 고르지 않은 표는 지금처럼 누르고 끌면 표를 옮긴다. 고른 표는 테두리 띠로 옮긴다 (칸 안에서 끌면 칸 고르기)
+	let cellPick = null;
+	const cellPickDown = (e) => {
+		cellPick = null;
+		if (mode !== "edit" || e.button !== 0 || e.shiftKey || e.ctrlKey || e.altKey) return;
+		const td = e.target?.closest?.("td, th"), table = td?.closest("table");
+		if (!td || !table || !root.contains(table)) return;
+		if (sel === table || sel?.closest?.("table") === table || (edit && table.contains(edit.el))) cellPick = { table, a: td, on: false };
+	};
+	/** 끄는 중 — 다른 칸에 닿으면 칸 고르기로 바꾼다. 이 움직임을 맡았으면 true */
+	const cellPickMove = (e) => {
+		if (!cellPick) return false;
+		if (!(e.buttons & 1)) { cellPick = null; return false; }
+		const { table, a } = cellPick;
+		const hit = document.elementFromPoint(e.clientX, e.clientY)?.closest?.("td, th");
+		const inT = hit && hit.closest("table") === table ? hit : null;
+		if (!cellPick.on && inT && inT !== a) {
+			cellPick.on = true;
+			if (edit) leaveEdit();
+			drag = null;
+			select(table);
+			getSelection()?.removeAllRanges();
+		}
+		if (cellPick.on) {
+			if (inT && (tscope?.kind !== "range" || tscope.b !== inT)) {
+				tscope = { table, kind: "range", a, b: inT };
+				lastCell = a;
+				markScope();
+				announce();
+			}
+			return true;
+		}
+		// 아직 처음 칸 안 — 고른 표를 옮기지 않는다. 고치는 중이면 웹뷰가 칸 안 글자를 고른다
+		return drag?.el === table && !drag.moved;
+	};
+	/** 끌어 고른 칸들 — 고른 표가 그대로일 때만 */
+	const rangeCells = () => (!edit && tscope?.kind === "range" && tscope.table.isConnected && sel === tscope.table && tscope.a?.isConnected && tscope.b?.isConnected ? scopeOf(tscope.table, tscope.a) : null);
+	/** 칸 범위에 칸마다 입히는 명령 — 글자 서식 · 문단 맞춤 · 줄 간격 (채우기는 표 음영으로) */
+	const RANGE_CMDS = new Set(["toggle", "font", "spacing", "case", "size", "color", "highlight", "clear", "tshadow", "tstroke", "script", "align", "lineHeight"]);
 	/** 표의 열 너비(px) — 한 열만 덮는 칸에서 잰다 */
 	const colWidths = (table, g = grid(table)) => {
 		const n = Math.max(...g.map.map((r) => r.length));
@@ -2905,6 +2956,14 @@
 				return together(() => { for (const x of all) one(cmd, v, x, force); });
 			}
 		}
+		// 표 칸을 끌어 골랐다 — 글자 서식은 칸마다, 채우기는 그 칸들의 음영으로 (cellPick)
+		const cells = (RANGE_CMDS.has(cmd) || cmd === "fill") && rangeCells();
+		if (cells?.length) {
+			if (cmd === "fill") return tableSet(tscope.table, tscope.a, { shade: v === "transparent" ? null : v });
+			// 굵게 같은 켜고 끄기는 첫 칸을 기준으로 모두 같은 쪽으로
+			const force = cmd === "toggle" ? !toggled(firstRun(cells[0]) || cells[0], v) : undefined;
+			return together(() => { for (const c of cells) one(cmd, v, c, force); });
+		}
 		const el = edit ? edit.el : sel;
 		if (el) one(cmd, v, el);
 	};
@@ -3420,6 +3479,8 @@
 	// 2026.12.01 : 누를 때마다 앱 창에 알린다 — 앱의 드롭다운 · 펼친 리본 · 메뉴는 창의 mousedown 으로 바깥 누름을 아는데,
 	//   이 창(iframe) 안의 누름은 앱 창에 오지 않아 슬라이드를 눌러도 열린 판이 닫히지 않았다 (frames.ts outside). 모드와 상관없이 맨 먼저(capture) 보낸다
 	addEventListener("pointerdown", () => post({ t: "down" }), true);
+	// 표 칸 끌어 고르기의 처음 칸 — 아래 누르기 길이 표 고르기 · 고치기를 바꾸기 전에 본다
+	addEventListener("pointerdown", (e) => cellPickDown(e), true);
 	addEventListener("pointerdown", (e) => {
 		if (mode !== "edit") return;
 		flushNudge();
@@ -3679,6 +3740,7 @@
 	}
 	function move(e) {
 		e = inView(e);
+		if (cellPickMove(e)) { e.preventDefault(); return; }
 		// 단추를 뗀 채 움직인다 — 붙잡기가 풀려(창 밖 · 다른 창으로 전환) up 을 못 받았다. 거기서 끌기를 마친다
 		if (!e.buttons && e.pointerType === "mouse" && busy()) { flushMove(); return up(e); }
 		// 크기 · 회전 손잡이 · 꼭짓점은 누를 때 손잡이가 이미 붙잡았다 — 앱 창 넘겨받기만 건다
@@ -3841,6 +3903,8 @@
 		try {
 		if (grabbed) { grabbed = false; post({ t: "grab", on: false }); }
 		setMoving(false);
+		// 칸을 끌어 골랐으면 놓기에서 할 것이 없다 (고른 표 · 칸 범위가 그대로 남는다)
+		if (cellPick) { const on = cellPick.on; cellPick = null; if (on) return; }
 		if (inkUp()) return;
 		if (ptDrag) return ptUp();
 		if (adjDrag) return adjUp();
@@ -4052,14 +4116,15 @@
 		if (fmtBurst) clearTimeout(fmtBurst.timer);
 		fmtBurst = { cmd, value, timer: setTimeout(flushFmt, 180) };
 	};
+	// 표 칸을 끌어 골랐으면 첫 칸의 값에서 센다 (표 전체의 첫 글은 머리 줄이라 크기가 다르다)
 	const sizeStep = (dir) => {
-		const el = edit ? edit.el : sel;
+		const el = edit ? edit.el : rangeCells()?.[0] || sel;
 		if (!el) return false;
 		queueFmt("size", nextPt(ptNow(el), dir));
 		return true;
 	};
 	const spaceStep = (dir) => {
-		const el = edit ? edit.el : sel;
+		const el = edit ? edit.el : rangeCells()?.[0] || sel;
 		if (!el) return false;
 		queueFmt("spacing", Math.round((lsNow(el) + 0.5 * dir) * 10) / 10);
 		return true;
@@ -4244,6 +4309,15 @@
 		} else if (e.key === "Delete" || e.key === "Backspace") {
 			// 리본 「지우기」와 같은 것을 지운다 — 글 하나만 든 카드면 카드째 (전에는 글만 지워 빈 카드가 남았다)
 			flushNudge();
+			// 표 칸을 끌어 골랐으면 그 칸들의 글만 비운다 — 표째 지우지 않는다 (PowerPoint 와 같다)
+			const cells = rangeCells();
+			if (cells?.length) {
+				editMark();
+				together(() => { for (const c of cells) if (c.innerHTML) { c.innerHTML = ""; post({ t: "edit", path: pathOf(c), html: "", live: true }); } });
+				announce();
+				e.preventDefault();
+				return;
+			}
 			removeSel();
 			e.preventDefault();
 		} else if (e.key.startsWith("Arrow") && picks().every(canMove)) nudgeBy(e, NUDGE);
@@ -6645,7 +6719,7 @@
 				select(el, (k.more || []).map(atPath).filter((x) => x && x !== root));
 				// 표 — 되쓰기 전에 고르던 칸 · 「선택」 범위 (select 가 지난 칸을 버리므로 그 뒤에)
 				const cell = k.cell ? atPath(k.cell) : null;
-				if (cell && el.contains(cell)) { lastCell = cell; tscope = k.scope ? { table: el, kind: k.scope } : null; markScope(); announce(); }
+				if (cell && el.contains(cell)) { lastCell = cell; tscope = k.scope && k.scope !== "range" ? { table: el, kind: k.scope } : null; markScope(); announce(); }
 				picked = Date.now(); window.focus();
 			}
 			// 다시 읽은 쪽이면 띠에 지금 고른 것(없으면 없음)을 알린다: 띠가 옛 쪽의 고른 것을 들고 있지 않게
