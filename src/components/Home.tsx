@@ -29,6 +29,7 @@ import { open } from "@tauri-apps/plugin-dialog";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import { type ReactNode, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { api } from "../lib/api";
+import { canAddDeck } from "../lib/plan";
 import { IMPORT_EXT, type ImportKind, importAny, startNew, useOpening } from "../lib/flows";
 import { withOld } from "../lib/legacy";
 import { useT } from "../lib/i18n";
@@ -199,11 +200,13 @@ function Composer({ pick, onPick, used, into, noClaude, onSettings }: { pick: st
 		setWorking(true);
 		stopTitle();
 		try {
+			// 무료 덱 수를 넘었으면 결제 안내만 띄운다 — 샘플 템플릿을 내 템플릿에 들이기 전에 본다 (plan.ts · 2026.12.10)
+			if (!(await canAddDeck())) return;
 			// 샘플을 골랐으면 그때 내 템플릿으로 들인다: 표지만 보고 지나간 샘플까지 설정에 쌓이지 않게
 			const tpl = templates.some((x) => x.id === chosen.id) ? chosen.id : addPreset(chosen).id;
 			await startNew(brief, tpl, undefined, { title: title.trim() || proposal, size: { w: dims.w, h: dims.h }, target });
 		} catch (e) { useDeck.getState().notify(String(e), "err"); }
-		setWorking(false);
+		finally { setWorking(false); }
 	};
 	const pickMaterial = async () => {
 		const p = await open({ multiple: true, filters: [{ name: t("attachKinds"), extensions: TAKE_EXT }] });

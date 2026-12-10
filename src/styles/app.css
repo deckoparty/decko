@@ -2819,6 +2819,25 @@ textarea.field { height: auto; padding: 8px 10px; line-height: 1.5; resize: vert
 .ask-acts button:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 .ask-acts .send.danger { background: var(--err); color: #fff; }
 @keyframes ask-in { from { opacity: 0; transform: translateY(6px) scale(0.98); } }
+/* 요금제 설명 페이지 (PlanSheet.tsx · 2026.12.10) — 무료와 Decko Pro 를 나란히 */
+.plan-sheet { position: relative; width: min(620px, calc(100vw - 48px)); padding: 28px 28px 20px; background: var(--bg); border-radius: var(--r-float); outline: 1px solid var(--hair-2); box-shadow: var(--shadow); animation: ask-in 0.16s ease-out; }
+.plan-sheet h2 { margin: 0 0 6px; font-size: 22px; font-weight: 700; color: var(--text); }
+.plan-sub { margin: 0 0 20px; font-size: 13px; color: var(--dim); }
+.plan-x { position: absolute; top: 12px; right: 12px; width: 28px; height: 28px; border-radius: var(--r-ctl); font-size: 18px; color: var(--dim); }
+.plan-x:hover { background: var(--hair); color: var(--text); }
+.plan-cards { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+.plan-card { padding: 16px 18px; border-radius: var(--r-float); outline: 1px solid var(--hair-2); outline-offset: -1px; }
+.plan-card.pro { outline: 2px solid var(--accent); outline-offset: -2px; }
+.plan-card h3 { margin: 0 0 6px; font-size: 14px; font-weight: 650; color: var(--text); }
+.plan-card.pro h3 { color: var(--accent); }
+.plan-price { font-size: 22px; font-weight: 700; color: var(--text); margin-bottom: 12px; }
+.plan-price small { font-size: 12px; font-weight: 500; color: var(--dim); }
+.plan-card ul { margin: 0; padding: 0; list-style: none; display: grid; gap: 6px; font-size: 13px; color: var(--text); }
+.plan-card li::before { content: "✓"; margin-right: 8px; color: var(--accent); }
+.plan-acts { display: flex; justify-content: flex-end; margin-top: 18px; }
+.plan-acts .send { height: 34px; padding: 0 18px; font-weight: 650; }
+.plan-on { font-size: 13px; color: var(--accent); font-weight: 650; }
+.plan-fine { margin: 12px 0 0; font-size: 11.5px; color: var(--dim); text-align: right; }
 @media (prefers-reduced-motion: reduce) { .ask-scrim, .ask-dlg { animation: none; } }
 
 /* 인쇄 창 (Print.tsx) — 왼쪽 설정 · 오른쪽 A4 미리 보기 */

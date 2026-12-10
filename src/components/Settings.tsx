@@ -26,11 +26,12 @@ import { Cover, coverBox } from "./TplPick";
 import { sameRatio, templateBase } from "../lib/formats";
 import { UsageRows } from "./Usage";
 import { useUpdate } from "../lib/updater";
+import { FREE_DECKS, isPro, openPlanSheet, PRICE_YEAR, setPro, usedDecks, won } from "../lib/plan";
 import { remote } from "../lib/transport";
 import { isMain } from "../lib/windows";
 
 export type SettingsTab = Tab;
-type Tab = "general" | "templates" | "agent" | "image" | "addins" | "collab" | "update";
+type Tab = "general" | "templates" | "agent" | "image" | "addins" | "collab" | "plan" | "update";
 
 function Seg<T extends string | number>({ value, options, onChange }: { value: T; options: { v: T; label: string }[]; onChange: (v: T) => void }) {
 	return (
@@ -67,8 +68,8 @@ export default function Settings({ onClose, tab: first = "general" }: { onClose:
 		addEventListener("mousedown", k);
 		return () => removeEventListener("mousedown", k);
 	}, [onClose]);
-	const tabs: Tab[] = ["general", "templates", "agent", "image", "addins", "collab", "update"];
-	const names: Record<Tab, Key> = { general: "general", templates: "templates", agent: "agent", image: "image", addins: "addins", collab: "collab", update: "update" };
+	const tabs: Tab[] = ["general", "templates", "agent", "image", "addins", "collab", "plan", "update"];
+	const names: Record<Tab, Key> = { general: "general", templates: "templates", agent: "agent", image: "image", addins: "addins", collab: "collab", plan: "planTab", update: "update" };
 	return (
 		<>
 		<div className="settings-scrim" aria-hidden />
@@ -86,6 +87,7 @@ export default function Settings({ onClose, tab: first = "general" }: { onClose:
 				{tab === "image" && <Images />}
 				{tab === "addins" && <ExtSettings />}
 				{tab === "collab" && <Collab />}
+				{tab === "plan" && <PlanPane />}
 				{tab === "update" && <Update />}
 			</div>
 		</div>
@@ -803,6 +805,38 @@ function Collab() {
 			{/* 공유 — 제목 줄 「공유」와 같은 것. 덱이 없어도 켤 수 있다(켜 둔 뒤 연 덱이 공유된다) */}
 			<Row k={t("shareBtn")}><div className="share share-set"><SharePanel bare /></div></Row>
 			<Row k=""><span className="note" style={{ whiteSpace: "normal" }}>{t("shareWhere")}</span></Row>
+		</>
+	);
+}
+
+/** 요금제 (plan.ts · 2026.12.10 · 사용자: 결제는 밖으로 빼지 말고 설정 탭에).
+ *  무료면 덱 FREE_DECKS 개까지, Pro 는 연 결제로 제한 없음. 「구독하기」는 요금제 설명 페이지(PlanSheet.tsx)를 연다.
+ *  개발판에서만 Pro 를 켜고 끄는 줄을 보인다 (배포판에는 없음) */
+function PlanPane() {
+	const t = useT();
+	const plan = useSettings((x) => x.s.plan);
+	const ko = useSettings((x) => x.s.lang) === "ko";
+	const [used, setUsed] = useState<number | null>(null);
+	useEffect(() => { usedDecks().then(setUsed, () => {}); }, []);
+	const pro = isPro(plan);
+	const date = new Date(plan.until).toLocaleDateString(ko ? "ko-KR" : "en-US");
+	return (
+		<>
+			<Row k={t("planNow")}>
+				{pro
+					? <span>{t("planProUntil").replace("{date}", date)}</span>
+					: <span>{t("planFreeNow").replace("{used}", used === null ? "…" : String(used)).replace("{n}", String(FREE_DECKS))}</span>}
+			</Row>
+			<Row k={t("planProName")}>
+				<span>{t("planProDesc").replace("{price}", won(PRICE_YEAR, ko))}</span>
+				<button className={pro ? "ghost" : "send"} onClick={openPlanSheet}>{pro ? t("planSee") : t("planSubscribe")}</button>
+			</Row>
+			{import.meta.env.DEV && (
+				<Row k={t("planDev")}>
+					<Seg value={pro ? 1 : 0} options={[{ v: 1, label: "Pro" }, { v: 0, label: t("planFreeName") }]} onChange={(v) => setPro(!!v)} />
+					<span className="note">{t("planDevHint")}</span>
+				</Row>
+			)}
 		</>
 	);
 }

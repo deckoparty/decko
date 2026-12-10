@@ -10,6 +10,7 @@ import { PrintHost } from "./components/Print";
 import Settings, { type SettingsTab } from "./components/Settings";
 import TitleBar from "./components/TitleBar";
 import AskBox from "./components/AskBox";
+import PlanSheet from "./components/PlanSheet";
 import Workspace from "./components/Workspace";
 import { onAppCmd } from "./lib/appCmd";
 import { watchKeepInView } from "./lib/keepInView";
@@ -123,6 +124,7 @@ export default function App() {
 			<DropZone />
 			<ExtLayer />
 			<AskBox />
+			<PlanSheet />
 		</div>
 	);
 }
