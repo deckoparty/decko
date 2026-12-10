@@ -2842,7 +2842,11 @@ textarea.field { height: auto; padding: 8px 10px; line-height: 1.5; resize: vert
 .pl-usage { padding: 8px 0 14px; border-bottom: 1px solid var(--hair); }
 .pl-top, .pl-action { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 6px 12px; }
 .pl-top { align-items: baseline; margin-bottom: 8px; }
-.pl-top > span { font-variant-numeric: tabular-nums; }
+.pl-readout { display: inline-flex; align-items: center; gap: 4px; font-variant-numeric: tabular-nums; }
+.pl-help { position: relative; display: inline-flex; }
+.pl-help button { display: grid; place-items: center; width: 24px; height: 24px; border-radius: var(--r-ctl); color: var(--dim); }
+.pl-help button:hover { color: var(--text); }
+.pl-tip { position: absolute; z-index: 1; inset-inline-end: 0; top: 100%; width: max-content; max-width: 280px; padding: 7px 10px; border-radius: var(--r-ctl); background: var(--raise-2); color: var(--text); box-shadow: var(--shadow); outline: 1px solid var(--hair-2); font-size: 12px; line-height: 1.5; }
 .pl-meter { appearance: none; -webkit-appearance: none; display: block; width: 100%; height: 6px; }
 .pl-meter::-webkit-meter-bar { background: var(--hair-2); border: 0; border-radius: 3px; }
 .pl-meter::-webkit-meter-optimum-value { background: var(--accent); border-radius: 3px; }

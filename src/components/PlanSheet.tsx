@@ -13,10 +13,23 @@ export default function PlanSheet() {
 	const open = usePlanSheet((x) => x.open);
 	const plan = useSettings((x) => x.s.plan);
 	const ko = useSettings((x) => x.s.lang) === "ko";
-	const buy = useRef<HTMLButtonElement>(null);
-	useEffect(() => { if (open) buy.current?.focus(); }, [open]);
+	const dismiss = useRef<HTMLButtonElement>(null);
+	useEffect(() => {
+		if (!open) return;
+		const previous = document.activeElement;
+		dismiss.current?.focus();
+		const escape = (e: KeyboardEvent) => {
+			if (e.key !== "Escape") return;
+			e.stopPropagation();
+			close();
+		};
+		addEventListener("keydown", escape, true);
+		return () => {
+			removeEventListener("keydown", escape, true);
+			if (previous instanceof HTMLElement && previous.isConnected) previous.focus();
+		};
+	}, [open]);
 	if (!open) return null;
-	const close = () => usePlanSheet.setState({ open: false });
 	const pro = isPro(plan);
 	const price = won(PRICE_YEAR, ko);
 	const start = () => {
@@ -27,10 +40,13 @@ export default function PlanSheet() {
 	const free = [t("planF1").replace("{n}", String(FREE_DECKS)), t("planF2"), t("planF3")];
 	const plus = [t("planP1"), t("planP2"), t("planP3")];
 	return (
-		<div className="ask-scrim" onMouseDown={(e) => { if (e.target === e.currentTarget) close(); }}
-			onKeyDown={(e) => { if (e.key === "Escape") close(); e.stopPropagation(); }}>
+		<div className="ask-scrim" onMouseDown={(e) => {
+			// 설정의 바깥 누르기까지 전달하면 아래 설정 창도 닫힌다.
+			e.stopPropagation();
+			if (e.target === e.currentTarget) { e.preventDefault(); close(); }
+		}} onKeyDown={(e) => e.stopPropagation()}>
 			<div className="plan-sheet" role="dialog" aria-modal="true" aria-labelledby="plan-title">
-				<button className="plan-x" onClick={close} aria-label={t("close")}>×</button>
+				<button ref={dismiss} className="plan-x" onClick={close} aria-label={t("close")}>×</button>
 				<h2 id="plan-title">{t("planHead")}</h2>
 				<p className="plan-sub">{t("planSub")}</p>
 				<div className="plan-cards">
@@ -48,10 +64,12 @@ export default function PlanSheet() {
 				<div className="plan-acts">
 					{pro
 						? <span className="plan-on">{t("planAlready")}</span>
-						: <button ref={buy} className="send" onClick={start}>{t("planStart").replace("{price}", price)}</button>}
+						: <button className="send" onClick={start}>{t("planStart").replace("{price}", price)}</button>}
 				</div>
 				<p className="plan-fine">{t("planFine")}</p>
 			</div>
 		</div>
 	);
 }
+
+const close = () => usePlanSheet.setState({ open: false });
