@@ -1,10 +1,11 @@
 // @vitest-environment happy-dom
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { api } from "../lib/api";
 import { DAY_MS, usePlanSheet } from "../lib/plan";
 import { useSettings } from "../lib/settings";
+import PlanSheet from "./PlanSheet";
 import Settings from "./Settings";
 
 vi.mock("../lib/samples", async (importOriginal) => ({ ...await importOriginal<typeof import("../lib/samples")>(), SAMPLES: [] }));
@@ -12,6 +13,9 @@ vi.mock("../lib/samples", async (importOriginal) => ({ ...await importOriginal<t
 const initial = useSettings.getState().s;
 let root: Root | undefined;
 let host: HTMLDivElement;
+const closeSettings = vi.fn();
+
+beforeEach(() => vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true));
 
 afterEach(() => {
 	if (root) act(() => root!.unmount());
@@ -19,7 +23,9 @@ afterEach(() => {
 	host?.remove();
 	useSettings.setState({ s: initial });
 	usePlanSheet.setState({ open: false });
+	closeSettings.mockClear();
 	vi.restoreAllMocks();
+	vi.unstubAllGlobals();
 });
 
 async function openPlan(count: number | null, until = 0) {
@@ -30,7 +36,7 @@ async function openPlan(count: number | null, until = 0) {
 	host = document.createElement("div");
 	document.body.append(host);
 	const mounted = root = createRoot(host);
-	await act(async () => mounted.render(<Settings onClose={() => {}} />));
+	await act(async () => mounted.render(<><Settings onClose={closeSettings} /><PlanSheet /></>));
 	const tab = [...host.querySelectorAll("nav button")].find((b) => b.textContent === "요금제") as HTMLButtonElement;
 	await act(async () => tab.click());
 	return host.querySelector("meter");
@@ -60,11 +66,36 @@ describe("설정 › 요금제", () => {
 		expect(host.textContent).toContain("덱 5개 · 개수 제한 없음");
 	});
 
-	it("구독하기는 요금제 안내를 연다", async () => {
+	it("덱 집계 기준은 도움말에만 보인다", async () => {
+		await openPlan(1);
+		const help = host.querySelector<HTMLButtonElement>(".pl-help button")!;
+		const tip = document.getElementById(help.getAttribute("aria-describedby")!)!;
+		expect(tip.hidden).toBe(true);
+		act(() => help.focus());
+		expect(tip.hidden).toBe(false);
+		expect(tip.textContent).toContain("휴지통의 덱은 세지 않습니다");
+		act(() => help.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })));
+		expect(tip.hidden).toBe(true);
+	});
+
+	it.each(["배경", "닫기", "Escape"])("%s: 요금제 안내만 닫고 설정 탭에 머문다", async (dismiss) => {
 		await openPlan(1);
 		const subscribe = [...host.querySelectorAll(".pane button")].find((b) => b.textContent === "구독하기") as HTMLButtonElement;
 		act(() => subscribe.click());
 		expect(usePlanSheet.getState().open).toBe(true);
 		expect(useSettings.getState().s.plan.pro).toBe(false);
+		const dialog = host.querySelector(".plan-sheet")!;
+		const x = dialog.querySelector<HTMLButtonElement>(".plan-x")!;
+		if (dismiss === "Escape") {
+			act(() => document.activeElement!.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })));
+		} else {
+			const target = dismiss === "배경" ? dialog.parentElement! : x;
+			act(() => target.dispatchEvent(new MouseEvent("mousedown", { bubbles: true, cancelable: true })));
+			if (dismiss === "닫기") act(() => x.click());
+		}
+		expect(host.querySelector(".plan-sheet")).toBeNull();
+		expect(closeSettings).not.toHaveBeenCalled();
+		expect(host.querySelector(".pane h3")?.textContent).toBe("요금제");
+		expect(document.activeElement).toBe(subscribe);
 	});
 });
