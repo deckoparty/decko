@@ -6,7 +6,7 @@
 //   결제는 처음 화면 밖이 아니라 설정 › 요금제 탭에서 한다 (Settings.tsx PlanPane). 「구독하기」 · 「업그레이드」는 요금제 설명 페이지(PlanSheet.tsx)를 연다.
 import { create } from "zustand";
 import { askIn } from "../components/AskBox";
-import { api } from "./api";
+import { api, type LibItem } from "./api";
 import { isPro } from "./planShape";
 import { tNow } from "./i18n";
 import { SAMPLES, sampleFiles } from "./samples";
@@ -32,17 +32,16 @@ function samples() {
 	return sampleTitles;
 }
 
-/** 무료 개수에 드는 덱 수 — 저장 폴더의 덱에서 샘플을 뺀다 */
-export function countOwn(list: { deck: unknown }[], sample: Set<string>) {
-	return list.filter((x) => !sample.has(String((x.deck as any)?.title ?? ""))).length;
+/** 무료 개수에 드는 덱 — 저장 폴더의 덱에서 샘플을 뺀다. 최근에 고친 것이 앞이다:
+ *  설정 › 요금제가 자리마다 실제 덱을 보여 주며, 무엇이 자리를 차지하는지 먼저 읽히게 하려고 (2026.12.10) */
+export async function ownDecks(): Promise<LibItem[]> {
+	const lib = useSettings.getState().s.library;
+	if (!lib) return [];
+	const [list, sample] = await Promise.all([api.library(lib).catch((): LibItem[] => []), samples()]);
+	return list.filter((x) => !sample.has(String(x.deck?.title ?? ""))).sort((a, b) => b.modified - a.modified);
 }
 
-export async function usedDecks(): Promise<number> {
-	const lib = useSettings.getState().s.library;
-	if (!lib) return 0;
-	const [list, sample] = await Promise.all([api.library(lib).catch(() => []), samples()]);
-	return countOwn(list, sample);
-}
+export const usedDecks = async () => (await ownDecks()).length;
 
 /** 새 덱을 하나 더 둘 수 있는지 — 안 되면 결제 안내를 띄운다 */
 export async function canAddDeck(): Promise<boolean> {
