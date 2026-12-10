@@ -2838,6 +2838,52 @@ textarea.field { height: auto; padding: 8px 10px; line-height: 1.5; resize: vert
 .plan-acts .send { height: 34px; padding: 0 18px; font-weight: 650; }
 .plan-on { font-size: 13px; color: var(--accent); font-weight: 650; }
 .plan-fine { margin: 12px 0 0; font-size: 11.5px; color: var(--dim); text-align: right; }
+/* 설정 › 요금제 (2026.12.10) — 무료: 남은 자리 수(크게) · 자리마다 실제 덱 첫 쪽 · Pro 띠. Pro: 남은 날 · 이용 기간 막대.
+   설명 페이지(.plan-sheet)는 그대로 둔다. 큰 숫자 하나에만 무게를 싣고, 강조색은 「할 일」(자리가 다 참 · Pro 띠 · 기간)에만 쓴다 */
+.pl-card { padding: 20px 22px 18px; border-radius: var(--r-float); background: var(--raise); outline: 1px solid var(--hair); outline-offset: -1px; }
+.pl-top { display: flex; align-items: flex-end; justify-content: space-between; gap: 16px; margin-bottom: 18px; }
+.pl-big { display: flex; align-items: baseline; gap: 10px; }
+.pl-big b { font-size: 56px; line-height: 0.9; font-weight: 700; letter-spacing: -0.04em; color: var(--text); }
+.pl-big span { font-size: 14px; font-weight: 600; color: var(--dim); }
+.pl-card.full .pl-big b { color: var(--accent); }
+.pl-tier { display: flex; flex-direction: column; align-items: flex-end; gap: 3px; font-size: 12px; color: var(--dim); }
+.pl-tier > span:first-child { font-size: 11px; font-weight: 650; letter-spacing: 0.08em; text-transform: uppercase; color: var(--faint); }
+.pl-tier .mono { font-size: 15px; color: var(--text); }
+.pl-tier.pro > span:first-child { color: var(--accent); }
+.pl-slots { list-style: none; margin: 0; padding: 0; display: flex; gap: 12px; }
+.pl-slot { flex: 1 1 0; min-width: 0; display: grid; gap: 7px; }
+.pl-slot.more { flex: 0 0 64px; }
+.pl-thumb { position: relative; display: grid; place-items: center; aspect-ratio: 16 / 9; overflow: hidden; border-radius: 6px; background: var(--well); outline: 1px solid var(--hair); outline-offset: -1px; }
+.pl-thumb img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; }
+.pl-thumb-t { padding: 0 10px; font-size: 13px; font-weight: 650; line-height: 1.35; text-align: center; color: var(--dim); display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.pl-name { font-size: 12px; color: var(--text); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.pl-slot.empty .pl-thumb { background: none; outline: 1.5px dashed var(--hair-2); outline-offset: -1.5px; }
+.pl-slot.empty .pl-name { color: var(--faint); }
+.pl-slot.skel .pl-thumb { outline-style: solid; background: var(--hair); }
+/* 「+n」 칸은 이름 줄이 없어 쪽 그림 높이에 맞춘다 — 16:9 로 두면 64px 폭에서 옆 칸보다 낮게 떠 보였다 */
+.pl-slot.more .pl-thumb { aspect-ratio: auto; height: 100%; max-height: calc(100% - 25px); align-self: start; background: none; font-size: 15px; color: var(--dim); }
+.pl-note { margin: 14px 0 0; font-size: 12px; line-height: 1.55; color: var(--dim); }
+.pl-card.full .pl-note { color: var(--text); }
+.pl-up { margin-top: 12px; display: grid; grid-template-columns: minmax(0, 1fr) auto auto; align-items: center; gap: 20px; padding: 14px 16px 14px 22px; border-radius: var(--r-float); outline: 1.5px solid var(--accent); outline-offset: -1.5px; background: color-mix(in srgb, var(--accent) 7%, transparent); }
+.pl-up-what { display: grid; gap: 3px; min-width: 0; }
+.pl-up-what b { font-size: 15px; font-weight: 700; color: var(--accent); }
+.pl-up-what span { font-size: 12.5px; color: var(--text); }
+.pl-up-price { display: grid; justify-items: end; gap: 2px; }
+.pl-up-price b { font-size: 17px; font-weight: 700; color: var(--text); }
+.pl-up-price small { font-family: var(--ui); font-size: 11.5px; font-weight: 500; color: var(--dim); }
+.pl-up-price span { font-size: 11.5px; color: var(--faint); }
+.pl-up .send { height: 34px; padding: 0 18px; font-weight: 650; }
+.pl-card.pro { outline: 1.5px solid var(--accent); outline-offset: -1.5px; background: color-mix(in srgb, var(--accent) 6%, var(--raise)); }
+.pl-term { display: grid; gap: 7px; }
+.pl-bar { display: block; height: 6px; border-radius: 3px; background: var(--hair-2); overflow: hidden; }
+.pl-bar i { display: block; height: 100%; border-radius: 3px; background: var(--accent); }
+.pl-ends { display: flex; justify-content: space-between; gap: 12px; font-size: 11.5px; color: var(--dim); }
+.pl-pro-decks { display: flex; align-items: center; gap: 12px; margin-top: 18px; padding-top: 14px; border-top: 1px solid var(--hair); font-size: 12.5px; color: var(--text); }
+.pl-pro-decks > span:not(.pl-stack) { flex: 1; min-width: 0; }
+.pl-stack { display: flex; flex: none; }
+.pl-stack .pl-thumb { width: 52px; margin-left: -16px; box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 6%, var(--raise)); }
+.pl-stack .pl-thumb:first-child { margin-left: 0; }
+.pl-stack .pl-thumb-t { display: none; }
 @media (prefers-reduced-motion: reduce) { .ask-scrim, .ask-dlg { animation: none; } }
 
 /* 인쇄 창 (Print.tsx) — 왼쪽 설정 · 오른쪽 A4 미리 보기 */
