@@ -7,7 +7,7 @@ import { listen } from "@tauri-apps/api/event";
 import { ask, open, save } from "@tauri-apps/plugin-dialog";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { api, type Detected, type EngineModel, join, type LibItem, type RemoteInfo, type SkillSpot, type Tool } from "../lib/api";
+import { api, type Detected, type EngineModel, join, type RemoteInfo, type SkillSpot, type Tool } from "../lib/api";
 import { type Key, useT } from "../lib/i18n";
 import { withOld } from "../lib/legacy";
 import { themeCss, themeVars } from "../lib/deck";
@@ -26,9 +26,7 @@ import { Cover, coverBox } from "./TplPick";
 import { sameRatio, templateBase } from "../lib/formats";
 import { UsageRows } from "./Usage";
 import { useUpdate } from "../lib/updater";
-import { FREE_DECKS, isPro, openPlanSheet, ownDecks, PRICE_YEAR, setPro, won } from "../lib/plan";
-import type { Plan } from "../lib/planShape";
-import { useCardShots } from "../lib/thumbs";
+import { DAY_MS, FREE_DECKS, isPro, openPlanSheet, PRICE_YEAR, PRO_DAYS, setPro, usedDecks, won } from "../lib/plan";
 import { remote } from "../lib/transport";
 import { isMain } from "../lib/windows";
 
@@ -811,22 +809,58 @@ function Collab() {
 	);
 }
 
-/** 요금제 (plan.ts · 2026.12.10 · 사용자: 결제는 밖으로 빼지 말고 설정 탭에).
- *  무료면 덱 FREE_DECKS 개까지, Pro 는 연 결제로 제한 없음. 「구독하기」 · 「요금제 보기」는 요금제 설명 페이지(PlanSheet.tsx)를 연다 — 그 페이지는 그대로 둔다.
- *  2026.12.10 : 「무료 · 덱 2/3개」 글 한 줄 → 자리 그림 (사용자: 요즘 앱 구독 화면처럼, 남은 덱 수도 한눈에).
- *    무료는 FREE_DECKS 칸에 실제 덱 첫 쪽을 채우고 빈 칸은 「빈 자리」로 둔다. 숫자 「1/3」보다 무엇이 자리를 차지하는지가 먼저 읽힌다.
- *    Pro 는 남은 날과 이용 기간 막대 — Pro 에게 남은 것은 덱 수가 아니라 기한이다.
- *  개발판에서만 Pro 를 켜고 끄는 줄을 보인다 (배포판에는 없음) */
+/** 무료는 덱 사용량, Pro 는 남은 이용 기간을 막대 하나로 읽는다. 구독 안내는 PlanSheet 에 둔다. */
 function PlanPane() {
 	const t = useT();
 	const plan = useSettings((x) => x.s.plan);
 	const ko = useSettings((x) => x.s.lang) === "ko";
-	const [decks, setDecks] = useState<LibItem[] | null>(null);
-	useEffect(() => { ownDecks().then(setDecks, () => setDecks([])); }, []);
+	const [used, setUsed] = useState<number | null | undefined>(undefined);
+	useEffect(() => {
+		let active = true;
+		usedDecks().then((n) => { if (active) setUsed(n); }, () => { if (active) setUsed(null); });
+		return () => { active = false; };
+	}, []);
 	const pro = isPro(plan);
+	const days = Math.max(0, Math.ceil((plan.until - Date.now()) / DAY_MS));
+	const count = used === undefined ? "…" : used === null ? t("planDeckCountError")
+		: t("planDeckCount").replace("{used}", String(used)).replace("{max}", String(FREE_DECKS));
+	const daysLeft = t("planDaysLeft").replace("{n}", String(days));
+	const until = new Date(plan.until).toLocaleDateString(ko ? "ko-KR" : "en-US", { year: "numeric", month: "short", day: "numeric" });
 	return (
 		<>
-			{pro ? <ProCard plan={plan} decks={decks} ko={ko} /> : <FreeCard decks={decks} ko={ko} />}
+			<div className="pl-usage">
+				<div className="pl-top">
+					<strong>{pro ? "Decko Pro" : t("planFreeName")}</strong>
+					<span>{pro ? daysLeft : count}</span>
+				</div>
+				{pro ? (
+					<>
+						<PlanMeter value={days} max={PRO_DAYS} label={t("planTimeLeft")} text={daysLeft} />
+						<p className="pl-note">{t("planUntil").replace("{date}", until)}</p>
+					</>
+				) : typeof used === "number" && (
+					<>
+						<PlanMeter value={used} max={FREE_DECKS} label={t("planDeckUsage")} text={count} />
+						<p className="pl-note">{t(used >= FREE_DECKS ? "planFullNote" : "planFreeNote")}</p>
+					</>
+				)}
+			</div>
+			<div className="pl-action">
+				{pro ? (
+					<>
+						<span>{typeof used === "number" ? t("planProDecks").replace("{n}", String(used)) : t("planP1")}</span>
+						<button className="ghost" onClick={openPlanSheet}>{t("planSee")}</button>
+					</>
+				) : (
+					<>
+						<div>
+							<strong>Decko Pro</strong>
+							<p className="pl-note">{t("planP1")} · {won(PRICE_YEAR, ko)}{t("planPerYear")}</p>
+						</div>
+						<button className="ghost" onClick={openPlanSheet}>{t("planSubscribe")}</button>
+					</>
+				)}
+			</div>
 			{import.meta.env.DEV && (
 				<Row k={t("planDev")}>
 					<Seg value={pro ? 1 : 0} options={[{ v: 1, label: "Pro" }, { v: 0, label: t("planFreeName") }]} onChange={(v) => setPro(!!v)} />
@@ -837,102 +871,9 @@ function PlanPane() {
 	);
 }
 
-/** 자리 한 칸의 첫 쪽 — 처음 화면이 구워 둔 카드 그림(thumbs.ts)을 그대로 쓴다. 설정에서 따로 굽지 않는다:
- *  굽기는 덱을 잠깐 열어 슬라이드 창을 띄우는 일이라, 탭 하나 보려고 그 일을 시키지 않는다. 그림이 없으면 제목을 글자로 보인다 */
-function SlotThumb({ item }: { item: LibItem }) {
-	const shot = useCardShots((s) => s.shots[item.dir]);
-	return (
-		<span className="pl-thumb" aria-hidden>
-			{shot ? <img src={shot.url} alt="" draggable={false} /> : <span className="pl-thumb-t">{String(item.deck?.title ?? "")}</span>}
-		</span>
-	);
-}
-
-const monthly = (ko: boolean) => won(Math.round(PRICE_YEAR / 12), ko);
-
-/** 무료 — 남은 자리 수(크게) · FREE_DECKS 칸 · Pro 로 넘어가는 띠 */
-function FreeCard({ decks, ko }: { decks: LibItem[] | null; ko: boolean }) {
-	const t = useT();
-	const used = decks?.length ?? 0;
-	const left = Math.max(0, FREE_DECKS - used);
-	const full = decks !== null && left === 0;
-	// 무료 칸보다 덱이 많으면(요금제가 생기기 전부터 쓰던 사람) 칸은 FREE_DECKS 개만 그리고 나머지는 「외 n개」로
-	const slots = Array.from({ length: FREE_DECKS }, (_, i) => decks?.[i] ?? null);
-	const over = Math.max(0, used - FREE_DECKS);
-	return (
-		<>
-			<section className={"pl-card" + (full ? " full" : "")} aria-labelledby="pl-left">
-				<div className="pl-top">
-					<div className="pl-big" id="pl-left">
-						<b className="mono">{decks === null ? "…" : left}</b>
-						<span>{t("planLeft")}</span>
-					</div>
-					<div className="pl-tier">
-						<span>{t("planFreeName")}</span>
-						<span className="mono">{decks === null ? "…" : `${used} / ${FREE_DECKS}`}</span>
-					</div>
-				</div>
-				<ol className="pl-slots">
-					{slots.map((d, i) => d
-						? <li key={d.dir} className="pl-slot" title={d.deck?.title || t("untitled")}><SlotThumb item={d} /><span className="pl-name">{d.deck?.title || t("untitled")}</span></li>
-						: <li key={"e" + i} className={"pl-slot empty" + (decks === null ? " skel" : "")}><span className="pl-thumb" aria-hidden /><span className="pl-name">{decks === null ? "" : t("planSlotEmpty")}</span></li>)}
-					{over > 0 && <li className="pl-slot more" title={t("planSlotMore").replace("{n}", String(over))}><span className="pl-thumb mono" aria-label={t("planSlotMore").replace("{n}", String(over))}>+{over}</span></li>}
-				</ol>
-				<p className="pl-note">{full ? t("planFullNote") : t("planFreeNote").replace("{n}", String(FREE_DECKS))}</p>
-			</section>
-			<section className="pl-up">
-				<div className="pl-up-what">
-					<b>Decko Pro</b>
-					<span>{t("planP1")}</span>
-				</div>
-				<div className="pl-up-price">
-					<b className="mono">{won(PRICE_YEAR, ko)}<small>{t("planPerYear")}</small></b>
-					<span>{t("planPerMonth").replace("{price}", monthly(ko))}</span>
-				</div>
-				<button className="send" onClick={openPlanSheet}>{t("planSubscribe")}</button>
-			</section>
-		</>
-	);
-}
-
-const DAY = 24 * 3600 * 1000;
-
-/** Pro — 남은 날(크게) · 이용 기간 막대 · 지금 덱 수. 기간은 setPro 가 정하는 1년(until 에서 거꾸로 센다) */
-function ProCard({ plan, decks, ko }: { plan: Plan; decks: LibItem[] | null; ko: boolean }) {
-	const t = useT();
-	const now = Date.now();
-	const from = plan.until - 365 * DAY;
-	const days = Math.max(0, Math.ceil((plan.until - now) / DAY));
-	const passed = Math.min(100, Math.max(0, ((now - from) / (plan.until - from)) * 100));
-	const day = (ms: number) => new Date(ms).toLocaleDateString(ko ? "ko-KR" : "en-US", { year: "numeric", month: "short", day: "numeric" });
-	const shown = decks?.slice(0, 6) ?? [];
-	return (
-		<section className="pl-card pro" aria-labelledby="pl-days">
-			<div className="pl-top">
-				<div className="pl-big" id="pl-days">
-					<b className="mono">{days}</b>
-					<span>{t("planDaysLeft")}</span>
-				</div>
-				<div className="pl-tier pro">
-					<span>Decko Pro</span>
-					<span>{t("planActive")}</span>
-				</div>
-			</div>
-			<div className="pl-term" role="img" aria-label={t("planTerm").replace("{from}", day(from)).replace("{to}", day(plan.until))}>
-				<span className="pl-bar"><i style={{ width: `${passed}%` }} /></span>
-				<span className="pl-ends"><span>{day(from)}</span><span>{t("planUntil").replace("{date}", day(plan.until))}</span></span>
-			</div>
-			<div className="pl-pro-decks">
-				{shown.length > 0 && (
-					<span className="pl-stack" aria-hidden>
-						{shown.map((d) => <SlotThumb key={d.dir} item={d} />)}
-					</span>
-				)}
-				<span>{decks === null ? "…" : t("planProDecks").replace("{n}", String(decks.length))}</span>
-				<button className="ghost" onClick={openPlanSheet}>{t("planSee")}</button>
-			</div>
-		</section>
-	);
+function PlanMeter({ value, max, label, text }: { value: number; max: number; label: string; text: string }) {
+	// 상한을 넘더라도 실제 덱 수는 글로 남기고 막대만 상한에서 멈춘다.
+	return <meter className="pl-meter" min={0} max={max} value={Math.min(value, max)} aria-label={label} aria-valuetext={text} />;
 }
 
 function Update() {

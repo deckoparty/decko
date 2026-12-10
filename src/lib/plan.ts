@@ -6,7 +6,7 @@
 //   결제는 처음 화면 밖이 아니라 설정 › 요금제 탭에서 한다 (Settings.tsx PlanPane). 「구독하기」 · 「업그레이드」는 요금제 설명 페이지(PlanSheet.tsx)를 연다.
 import { create } from "zustand";
 import { askIn } from "../components/AskBox";
-import { api, type LibItem } from "./api";
+import { api } from "./api";
 import { isPro } from "./planShape";
 import { tNow } from "./i18n";
 import { SAMPLES, sampleFiles } from "./samples";
@@ -17,7 +17,8 @@ export { isPro };
 export const FREE_DECKS = 3;
 export const PRICE_YEAR = 17500;
 export const PRICE_FEE = 2500;
-
+export const DAY_MS = 24 * 3600 * 1000;
+export const PRO_DAYS = 365;
 
 /** 원 단위 가격 글 — 17500 → 「17,500원」 · "₩17,500" */
 export const won = (n: number, ko: boolean) => (ko ? `${n.toLocaleString("ko-KR")}원` : `₩${n.toLocaleString("en-US")}`);
@@ -32,21 +33,19 @@ function samples() {
 	return sampleTitles;
 }
 
-/** 무료 개수에 드는 덱 — 저장 폴더의 덱에서 샘플을 뺀다. 최근에 고친 것이 앞이다:
- *  설정 › 요금제가 자리마다 실제 덱을 보여 주며, 무엇이 자리를 차지하는지 먼저 읽히게 하려고 (2026.12.10) */
-export async function ownDecks(): Promise<LibItem[]> {
+/** 무료 한도에 드는 덱 수 — 저장 폴더의 덱에서 처음 설치 샘플을 뺀다. */
+export async function usedDecks(): Promise<number> {
 	const lib = useSettings.getState().s.library;
-	if (!lib) return [];
-	const [list, sample] = await Promise.all([api.library(lib).catch((): LibItem[] => []), samples()]);
-	return list.filter((x) => !sample.has(String(x.deck?.title ?? ""))).sort((a, b) => b.modified - a.modified);
+	if (!lib) return 0;
+	const [list, sample] = await Promise.all([api.library(lib), samples()]);
+	return list.filter((x) => !sample.has(String(x.deck?.title ?? ""))).length;
 }
-
-export const usedDecks = async () => (await ownDecks()).length;
 
 /** 새 덱을 하나 더 둘 수 있는지 — 안 되면 결제 안내를 띄운다 */
 export async function canAddDeck(): Promise<boolean> {
 	if (isPro(useSettings.getState().s.plan)) return true;
-	const used = await usedDecks();
+	// 설정은 읽기 실패를 알리되, 덱 추가를 막지는 않던 동작은 유지한다.
+	const used = await usedDecks().catch(() => 0);
 	if (used < FREE_DECKS) return true;
 	await showPaywall(used);
 	return false;
@@ -69,6 +68,6 @@ export async function showPaywall(used: number) {
 
 /** Pro 켜기 · 끄기 — 켜면 오늘부터 1년. 결제가 붙으면 결제 확인 뒤에만 부른다 */
 export function setPro(on: boolean) {
-	const until = on ? Date.now() + 365 * 24 * 3600 * 1000 : 0;
+	const until = on ? Date.now() + PRO_DAYS * DAY_MS : 0;
 	useSettings.getState().set((s) => ({ ...s, plan: { pro: on, until } }));
 }
