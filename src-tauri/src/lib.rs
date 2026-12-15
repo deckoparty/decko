@@ -563,29 +563,38 @@ mod acl_tests {
 		InvokeRequest { cmd: cmd.into(), callback: CallbackFn(0), error: CallbackFn(1), url: url.parse().unwrap(), body: InvokeBody::default(), headers: Default::default(), invoke_key: INVOKE_KEY.into() }
 	}
 
-	/// 권한은 명령 이름으로 본다 — 시험용 런타임에서 돌도록 같은 이름의 빈 명령을 쓴다
+	/// The mock handlers have the same ACL names but touch no account, file or network.
 	#[tauri::command]
-	fn runner_list() -> u32 {
-		1
-	}
+	fn runner_list() -> u32 { 1 }
+
+	#[tauri::command]
+	fn cloud_plan() -> u32 { 1 }
+
+	#[tauri::command]
+	fn cloud_billing() -> u32 { 1 }
+
+	#[tauri::command]
+	fn party_status() -> u32 { 1 }
 
 	#[test]
-	fn only_the_main_window_calls_app_commands() {
+	fn only_local_app_windows_call_app_and_cloud_commands() {
 		let app = mock_builder()
-			.invoke_handler(tauri::generate_handler![runner_list])
+			.invoke_handler(tauri::generate_handler![runner_list, cloud_plan, cloud_billing, party_status])
 			.build(tauri::generate_context!(test = true))
 			.unwrap();
 		let main = tauri::WebviewWindowBuilder::new(&app, "main", Default::default()).build().unwrap();
+		let deck = tauri::WebviewWindowBuilder::new(&app, "deck-1", Default::default()).build().unwrap();
 		let join = tauri::WebviewWindowBuilder::new(&app, "join-x", Default::default()).build().unwrap();
 		let audience = tauri::WebviewWindowBuilder::new(&app, "audience", Default::default()).build().unwrap();
-		let local = "http://tauri.localhost/";
-		assert!(get_ipc_response(&main, call("runner_list", local)).is_ok(), "main 창의 앱 화면은 부른다");
-		let deck = tauri::WebviewWindowBuilder::new(&app, "deck-1", Default::default()).build().unwrap();
-		assert!(get_ipc_response(&deck, call("runner_list", local)).is_ok(), "「새 창」으로 연 덱 창도 부른다 (windows.rs)");
-		assert!(get_ipc_response(&join, call("runner_list", local)).is_err(), "공유 덱 창은 앱 주소로 옮겨 가도 못 부른다");
-		assert!(get_ipc_response(&audience, call("runner_list", local)).is_err(), "보는 사람 화면은 앱 화면이어도 앱 명령을 못 부른다 (사건만)");
-		assert!(get_ipc_response(&join, call("runner_list", "http://abcdefghij0123456789.localhost:23456/")).is_err(), "출입구 주소에서도 못 부른다");
-		assert!(get_ipc_response(&main, call("runner_list", "http://10.0.0.5:47815/")).is_err(), "main 창이라도 남의 주소면 못 부른다");
+		let local = if cfg!(windows) { "http://tauri.localhost/" } else { "tauri://localhost/" };
+		for cmd in ["runner_list", "cloud_plan", "cloud_billing", "party_status"] {
+			assert!(get_ipc_response(&main, call(cmd, local)).is_ok(), "{cmd} main");
+			assert!(get_ipc_response(&deck, call(cmd, local)).is_ok(), "{cmd} deck");
+			assert!(get_ipc_response(&join, call(cmd, local)).is_err(), "{cmd} join");
+			assert!(get_ipc_response(&audience, call(cmd, local)).is_err(), "{cmd} audience");
+			assert!(get_ipc_response(&join, call(cmd, "http://abcdefghij0123456789.localhost:23456/")).is_err());
+			assert!(get_ipc_response(&main, call(cmd, "http://10.0.0.5:47815/")).is_err());
+		}
 	}
 }
 
