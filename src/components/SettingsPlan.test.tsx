@@ -56,6 +56,10 @@ describe("Decko Cloud monthly subscriptions", () => {
 		for (const text of ["이 기기의 덱", "무료", "10 GB월 2,900원", "50 GB월 5,900원", "100 GB월 9,900원", "a12345"])
 			expect(host.textContent).toContain(text);
 		expect(host.textContent).not.toMatch(/연간|동기화 설정|구독 관리|3개/);
+		expect(host.textContent).toContain("계정 전체 저장량");
+		expect(host.textContent).toContain("파일 하나는 16 MiB");
+		expect(host.textContent).toContain("원본 PPTX, Git 기록, 대화는 동기화하지 않습니다.");
+		expect(host.querySelector(".cloud-caption")?.nextElementSibling?.textContent).toContain("이전 클라우드 버전");
 		expect(api.cloudBilling).not.toHaveBeenCalled();
 	});
 	it("only offers tiers with verified remaining capacity", async () => {
