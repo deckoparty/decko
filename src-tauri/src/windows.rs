@@ -121,6 +121,10 @@ pub fn window_claim(window: Window, state: State<Windows>, dir: Option<String>) 
 	};
 }
 
+pub(crate) fn owns(state: &Windows, label: &str, dir: &str) -> bool {
+	is_app(label) && state.held.lock().ok().is_some_and(|held| held.get(label).is_some_and(|d| d == dir))
+}
+
 /// 이 창 말고 떠 있는 앱 창 수 — main 을 닫을 때 숨길지(남은 창이 있다) 앱을 끌지 고른다
 #[tauri::command]
 pub fn window_others(app: AppHandle, window: Window) -> usize {

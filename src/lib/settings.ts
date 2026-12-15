@@ -111,7 +111,7 @@ export interface Settings {
 	onboarded: boolean;
 	/** 덱 화면 따라 하기(Tour.tsx)를 한 번 보였는지 (2026.12.04). 처음 설치에서만 false 로 시작해, 처음 연 덱에서 저절로 한 번 돈다 */
 	toured: boolean;
-	/** 이전 버전과의 호환을 위해 보존한다. 로컬 덱은 요금제와 무관하게 개수 제한이 없다. */
+	/** 구버전 호환용. 로컬 덱은 무제한이고 클라우드 권한은 서버가 결정한다. */
 	plan: Plan;
 }
 /** 만들 방향. pptx: PowerPoint 에서 고칠 덱 · web: 앱 화면 · HTML 로 보일 덱 (prompt.ts targetRules) */

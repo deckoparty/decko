@@ -1,0 +1,350 @@
+use super::{client, http::Api, local, model::*};
+use crate::{trust, vcs};
+use axum::{
+	Json, Router,
+	body::Bytes,
+	extract::State,
+	http::{HeaderMap, Method, StatusCode, Uri},
+	response::{IntoResponse, Response},
+};
+use serde_json::{Value, json};
+use std::{
+	collections::HashMap,
+	fs,
+	path::{Path, PathBuf},
+	sync::{Arc, Mutex},
+};
+use uuid::Uuid;
+
+struct Scratch(PathBuf);
+impl Scratch {
+	fn new() -> Self {
+		let path = std::env::temp_dir().join(format!("decko-cloud-test-{}", Uuid::new_v4()));
+		fs::create_dir(&path).unwrap();
+		Self(path)
+	}
+}
+impl Drop for Scratch {
+	fn drop(&mut self) {
+		let _ = fs::remove_dir_all(&self.0);
+	}
+}
+fn commit(d: &Path) {
+	vcs::vcs_commit(d.to_str().unwrap().into(), "fixture".into(), None).unwrap();
+}
+fn create(d: &Path) {
+	for dir in ["slides", "assets/fonts", "source", ".decko"] {
+		fs::create_dir_all(d.join(dir)).unwrap();
+	}
+	let doc = json!({"format":"decko/1","title":"발표","size":{"w":1280,"h":720},"theme":"theme.css","slides":[{"id":"a","file":"slides/a.html"},{"id":"b","file":"slides/b.html"}]});
+	for (path, bytes) in [
+		("slides/a.html", "a"),
+		("slides/b.html", "b"),
+		("slides/deleted.html", "undo only"),
+		("assets/fonts/font.woff2", "font"),
+		("theme.css", "body {}"),
+		("source/original.pptx", "local only"),
+		(".decko/talk.json", "private"),
+	] {
+		fs::write(d.join(path), bytes).unwrap();
+	}
+	fs::write(d.join("deck.json"), doc.to_string()).unwrap();
+	commit(d);
+}
+
+#[derive(Default)]
+struct Store {
+	blobs: HashMap<String, Vec<u8>>,
+	revisions: Vec<Value>,
+	puts: usize,
+	corrupt: bool,
+	reject: bool,
+}
+type Backing = Arc<Mutex<Store>>;
+async fn server(State(store): State<Backing>, headers: HeaderMap, method: Method, uri: Uri, body: Bytes) -> Response {
+	let token = headers["authorization"].to_str().unwrap();
+	if token == "Bearer revoked" {
+		return StatusCode::UNAUTHORIZED.into_response();
+	}
+	let acct = digest(if token == "Bearer other" { b"other" } else { b"first" });
+	if uri.path() == "/v1/session" {
+		let active = token != "Bearer paused";
+		let quota: u64 = if active { 10_000_000_000 } else { 0 };
+		let tier = active.then_some("10gb");
+		return Json(json!({"accountId":acct,"canWrite":active,"usedBytes":0,"quotaBytes":quota,
+			"billing":{"tier":tier,"checkoutEnabled":!active,"manageEnabled":active}})).into_response();
+	}
+	assert_eq!(headers["x-decko-account"].to_str().unwrap(), acct);
+	let mut db = store.lock().unwrap();
+	let input = || serde_json::from_slice::<Value>(&body).unwrap();
+	let parts: Vec<_> = uri.path().trim_start_matches("/v1/").split('/').collect();
+	let reply = match (method, parts.as_slice()) {
+		(Method::POST, ["billing","checkout"]) => {
+			assert_eq!(input(),json!({"tier":"50gb"}));
+			json!({"url":"https://decko.party/checkout/?_ptxn=txn_0123456789abcdefghijklmnop"})
+		},
+		(Method::POST, ["billing","manage"]) => {
+			assert_eq!(input(),json!({}));
+			json!({"url":"https://customer-portal.paddle.com/cpl_0123456789abcdefghijklmnop"})
+		},
+		(Method::GET, ["decks"]) => json!({"decks": db.revisions.last().into_iter().collect::<Vec<_>>() }),
+		(Method::POST, ["blobs", "missing"]) => {
+			let doc = input();
+			json!({"missing":doc["hashes"].as_array().unwrap().iter().filter(|v| !db.blobs.contains_key(v.as_str().unwrap())).collect::<Vec<_>>()})
+		}
+		(Method::PUT, ["blobs", hash]) => {
+			assert_eq!(digest(&body), *hash);
+			db.puts += 1;
+			db.blobs.insert((*hash).into(), body.to_vec());
+			return StatusCode::CREATED.into_response();
+		}
+		(Method::GET, ["blobs", hash]) => {
+			let mut data = db.blobs[*hash].clone();
+			if db.corrupt {
+				data[0] ^= 1;
+			}
+			return data.into_response();
+		}
+		(Method::GET, ["decks", _]) => match db.revisions.last() {
+			None => return StatusCode::NOT_FOUND.into_response(),
+			Some(head) => head.clone(),
+		},
+		(Method::GET, ["decks", _, "revisions", n]) => db.revisions[n.parse::<usize>().unwrap() - 1].clone(),
+		(Method::POST, ["decks", deck, "revisions"]) => {
+			let r = input();
+			if db.reject || r["baseRevision"] != db.revisions.len() {
+				return StatusCode::CONFLICT.into_response();
+			}
+			assert!(r["requestId"].as_str().is_some_and(sha));
+			let head = json!({"deckId":deck, "revision":db.revisions.len()+1, "title":r["title"],
+				"updatedAt":"2026-12-15T03:00:00.000Z", "files":r["files"]});
+			db.revisions.push(head.clone());
+			head
+		}
+		_ => return StatusCode::NOT_FOUND.into_response(),
+	};
+	Json(reply).into_response()
+}
+
+async fn fake() -> (String, Backing) {
+	let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+	let origin = format!("http://{}", listener.local_addr().unwrap());
+	let store = Backing::default();
+	let app = Router::new().fallback(server).with_state(store.clone());
+	tokio::spawn(async move {
+		axum::serve(listener, app).await.unwrap();
+	});
+	(origin, store)
+}
+
+async fn round_trip(api: &Api, root: &Path) -> String {
+	let (a, b, storage) = (root.join("A"), root.join("B"), root.join("metadata"));
+	create(&a);
+	let before = local::checkout(&a).unwrap();
+	let publish = client::sync(api, &storage, &a, Some(&api.scope())).await.unwrap();
+	assert_eq!(publish.revision, 1);
+	let deck = publish.deck_id;
+	let library = api.library().await.unwrap();
+	assert!(
+		library
+			.decks
+			.iter()
+			.any(|d| d.deck_id == deck && d.title == "발표" && d.revision == 1)
+	);
+	client::restore(api, &storage, &api.scope(), &deck, 1, &b, true).await.unwrap();
+	assert_eq!(fs::read(b.join("assets/fonts/font.woff2")).unwrap(), b"font");
+	for omitted in ["slides/deleted.html", "source/original.pptx", ".decko/talk.json"] {
+		assert!(!b.join(omitted).exists());
+	}
+	assert_ne!(local::checkout(&b).unwrap().identity, before.identity);
+	fs::write(a.join("slides/a.html"), "A1").unwrap();
+	commit(&a);
+	fs::write(b.join("slides/b.html"), "B1").unwrap();
+	commit(&b);
+	assert_eq!(client::sync(api, &storage, &a, None).await.unwrap().revision, 2);
+	let merged = client::sync(api, &storage, &b, None).await.unwrap();
+	assert!(merged.received);
+	assert_eq!(merged.revision, 3);
+	assert_eq!(fs::read(b.join("slides/a.html")).unwrap(), b"A1");
+	assert!(client::sync(api, &storage, &a, None).await.unwrap().received);
+	assert_eq!(fs::read(a.join("slides/b.html")).unwrap(), b"B1");
+	assert_eq!(local::checkout(&a).unwrap().identity, before.identity);
+	assert_eq!(fs::read(a.join(".decko/talk.json")).unwrap(), b"private");
+	assert_eq!(fs::read(a.join("source/original.pptx")).unwrap(), b"local only");
+	assert_eq!(fs::read(a.join("slides/deleted.html")).unwrap(), b"undo only");
+	let history = trust::read_chain(&a, trust::CHAIN).unwrap();
+	assert!(history.len() >= 3 && trust::verify(&history, &trust::Git(&a)).bad.is_none());
+	fs::write(a.join("slides/b.html"), "A2").unwrap();
+	commit(&a);
+	fs::write(b.join("slides/b.html"), "B2").unwrap();
+	commit(&b);
+	client::sync(api, &storage, &a, None).await.unwrap();
+	assert_eq!(client::sync(api, &storage, &b, None).await.unwrap_err(), "conflict");
+	assert_eq!(fs::read(b.join("slides/b.html")).unwrap(), b"B2");
+	let copy = root.join("remote");
+	client::restore(api, &storage, &api.scope(), &deck, 4, &copy, false).await.unwrap();
+	assert_eq!(fs::read(copy.join("slides/b.html")).unwrap(), b"A2");
+	assert!(client::linked(&storage, &copy).unwrap().is_none());
+	deck
+}
+
+#[tokio::test]
+async fn two_local_repos_dedup_merge_and_preserve_both_on_conflict() {
+	let (url, store) = fake().await;
+	let api = Api::fixture(url, "valid".into()).await.unwrap();
+	let root = Scratch::new();
+	round_trip(&api, &root.0).await;
+	let db = store.lock().unwrap();
+	assert_eq!(db.puts, 8); // initial 5 + three edited HTML blobs
+	assert_eq!(db.revisions.len(), 4);
+}
+
+#[tokio::test]
+async fn opt_in_scope_lapse_logout_integrity_dirty_checkout_and_cas_are_enforced() {
+	let (url, store) = fake().await;
+	let api = Api::fixture(url.clone(), "valid".into()).await.unwrap();
+	let root = Scratch::new();
+	let (a, state) = (root.0.join("A"), root.0.join("metadata"));
+	create(&a);
+	assert_eq!(client::sync(&api, &state, &a, None).await.unwrap_err(), "disabled");
+	let first = client::sync(&api, &state, &a, Some(&api.scope())).await.unwrap();
+	let other = Api::fixture(url.clone(), "other".into()).await.unwrap();
+	assert_eq!(client::sync(&other, &state, &a, None).await.unwrap_err(), "account");
+	let expired = Api::fixture(url.clone(), "paused".into()).await.unwrap();
+	assert_eq!(client::sync(&expired, &state, &a, None).await.unwrap_err(), "subscription");
+	assert_eq!(Api::fixture(url, "revoked".into()).await.err(), Some("unauthorized"));
+	let dest = root.0.join("copy");
+	client::restore(&expired, &state, &expired.scope(), &first.deck_id, 1, &dest, false)
+		.await
+		.unwrap();
+	assert_eq!(
+		client::restore(&expired, &state, &expired.scope(), &first.deck_id, 1, &dest, false)
+			.await
+			.unwrap_err(),
+		"destination"
+	);
+	store.lock().unwrap().corrupt = true;
+	let bad = root.0.join("bad");
+	assert_eq!(
+		client::restore(&api, &state, &api.scope(), &first.deck_id, 1, &bad, false)
+			.await
+			.unwrap_err(),
+		"integrity"
+	);
+	assert!(!bad.exists());
+	fs::write(a.join("slides/a.html"), "unfinished").unwrap();
+	assert_eq!(client::sync(&api, &state, &a, None).await.unwrap_err(), "pending");
+	commit(&a);
+	store.lock().unwrap().reject = true;
+	assert_eq!(client::sync(&api, &state, &a, None).await.unwrap_err(), "conflict");
+	assert_eq!(client::linked(&state, &a).unwrap().unwrap().revision, 1);
+	assert_eq!(fs::read(a.join("slides/a.html")).unwrap(), b"unfinished");
+	client::disconnect(&state, &a).unwrap();
+	assert_eq!(client::sync(&api, &state, &a, None).await.unwrap_err(), "disabled");
+}
+
+#[test]
+fn manifest_and_metadata_do_not_admit_malicious_paths_or_live_documents() {
+	for path in [
+		"../secret",
+		"/root",
+		"assets/../../db.jpg",
+		".git/config",
+		"assets/.env.png",
+		"assets/a:b.jpg",
+		"assets/aux.jpg",
+		"assets/com1.ttf",
+		"slides/..\\x.html",
+		"live/view.html",
+		"assets/evil.js",
+		"slides/nested/o.html",
+	] {
+		assert!(!path_ok(path), "{path}");
+	}
+	let mut doc =
+		json!({"format":"decko/1","title":"abc","theme":"theme.css","size":{"w":12,"h":9},"slides":[{"id":"s1","file":"slides/s1.html"}]});
+	assert!(index(doc.to_string().as_bytes()).is_ok());
+	doc["slides"][0]["file"] = "../evil".into();
+	assert!(index(doc.to_string().as_bytes()).is_err());
+	let bytes = b"<script>throw 0</script>";
+	assert_eq!(
+		check_content(
+			&File {
+				path: "slides/x.html".into(),
+				size: bytes.len(),
+				sha256: digest(bytes)
+			},
+			bytes
+		)
+		.unwrap_err(),
+		"unsupported"
+	);
+}
+
+#[test]
+fn layout_plus_slide_and_overlimit_manifests_never_automerge() {
+	let root = Scratch::new();
+	create(&root.0);
+	let local = local::checkout(&root.0).unwrap();
+	let base = local::snapshot(&root.0, &local.head).unwrap().files;
+	let mut a = base.clone();
+	let mut b = base.clone();
+	a.get_mut("slides/a.html").unwrap().sha256 = digest(b"change");
+	b.get_mut("theme.css").unwrap().sha256 = digest(b"new theme");
+	assert_eq!(reconcile(&base, &a, &b).unwrap_err(), "conflict");
+	a.get_mut("slides/a.html").unwrap().size = MAX_FILE + 1;
+	assert_eq!(files(a.into_values().collect()).unwrap_err(), "too_large");
+	let mut double = base.into_values().collect::<Vec<_>>();
+	double.push(File {
+		path: "slides/A.html".into(),
+		sha256: digest(b"duplicate"),
+		size: 9,
+	});
+	assert_eq!(files(double).unwrap_err(), INVALID);
+}
+
+#[tokio::test]
+#[ignore = "requires local cloud-sync/test/fixture.mjs; no live credentials"]
+async fn worker_contract_roundtrip() {
+	let url = std::env::var("DECKO_FIXTURE_ORIGIN").unwrap();
+	let port = url.strip_prefix("http://127.0.0.1:").unwrap().parse::<u16>().unwrap();
+	let api = Api::fixture(format!("http://127.0.0.1:{port}"), format!("ppt.aa.{}", "a".repeat(64)))
+		.await
+		.unwrap();
+	assert_eq!(api.plan().billing.paid_until.as_deref(), Some("2099-01-01T00:00:00.000Z"));
+	let root = Scratch::new();
+	round_trip(&api, &root.0).await;
+}
+
+#[tokio::test]
+async fn billing_binds_the_verified_scope_and_does_not_grant_access() {
+	use super::http::Tier;
+	let (url, _) = fake().await;
+	let free = Api::fixture(url.clone(), "paused".into()).await.unwrap();
+	let paid = Api::fixture(url, "valid".into()).await.unwrap();
+	assert_eq!(free.billing_url("different", Some(Tier::Fifty)).await.unwrap_err(), "account");
+	assert_eq!(free.billing_url(&free.scope(), None).await.unwrap_err(), "billing_disabled");
+	assert_eq!(paid.billing_url(&paid.scope(), Some(Tier::Ten)).await.unwrap_err(), "billing_disabled");
+	assert!(free.billing_url(&free.scope(), Some(Tier::Fifty)).await.unwrap().contains("?_ptxn="));
+	assert!(!free.plan().can_write);
+	assert!(free.plan().billing.tier.is_none());
+	assert!(paid.billing_url(&paid.scope(), None).await.unwrap().starts_with("https://customer-portal.paddle.com/"));
+	assert_eq!(paid.plan().billing.tier, Some(Tier::Ten));
+	assert_eq!(paid.plan().quota_bytes, 10_000_000_000);
+}
+
+#[test]
+fn native_browser_only_opens_exact_checkout_and_portal_forms() {
+	use super::http::approved_handoff;
+	let checkout = "https://decko.party/checkout/?_ptxn=txn_0123456789abcdefghijklmnop";
+	let manage = "https://customer-portal.paddle.com/cpl_0123456789abcdefghijklmnop";
+	assert!(approved_handoff(checkout, false));
+	assert!(approved_handoff(manage, true));
+	assert!(!approved_handoff(checkout, true));
+	assert!(!approved_handoff(manage, false));
+	for bad in [checkout.replace("https:", "http:"), checkout.replace("party/", "party.evil/"),
+		checkout.replace("party/", "party@other/"), format!("{checkout}&x=y"), format!("{checkout}#data"),
+		format!("{manage}?auth=secret"), manage.replace(".com/", ".com:443/"), checkout[..checkout.len()-1].into()] {
+		assert!(!approved_handoff(&bad, true) && !approved_handoff(&bad, false));
+	}
+}

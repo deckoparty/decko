@@ -71,6 +71,7 @@ import { pickedIds, pickSlides, useRailSel } from "../lib/railSel";
 import { inkState, recognize, smoothPath, splitStroke, triangleInk, useInk } from "../lib/slideInk";
 import { useInkMath } from "./InkMath";
 import { useSync } from "./Trust";
+import { useCloudSync } from "./CloudSync";
 
 /** 무대 작업 영역 — 쪽 둘레에 둔 여백(쪽 픽셀, 왼 · 위 · 오른 · 아래) */
 type Bleed = { l: number; t: number; r: number; b: number };
@@ -633,6 +634,7 @@ export default function Workspace() {
 	const line = useDeck((s) => s.line);
 	const deckDir = useDeck((s) => s.dir);
 	useSync(remote || line?.sian ? null : deckDir);
+	useCloudSync(remote || line?.sian ? null : deckDir);
 	// 확대/축소 미리 보기 — 가리키는 쪽이 바뀌면 다시 굽는다 (Zoom.tsx)
 	useZoomThumbs();
 	// 쪽 목록 그림은 덱을 닫거나 바꾸면 버린다 (thumbs.ts). 고쳤을 수 있으니 처음 화면 카드 그림도 버린다

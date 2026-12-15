@@ -69,7 +69,36 @@ export interface FontFace { file: string; family: string[]; full: string[]; loca
 /** 깔린 추가 기능 폴더 하나 (extension.rs Item): manifest 를 못 읽었으면 error */
 export interface ExtItem { id: string; dir: string; manifest: any; error: string | null }
 
+export type PartyStatus = { account: string | null; persistent: boolean };
+
+export type CloudLink = { deckId: string; scope: string; revision: number };
+export type CloudStatus = { configured: boolean; link: CloudLink | null };
+export type CloudDeck = { deckId: string; revision: number; title: string; updatedAt: string };
+export type CloudTier = "10gb" | "50gb" | "100gb";
+export type CloudPlan = {
+	scope: string; accountHint: string; canWrite: boolean; usedBytes: number; quotaBytes: number;
+	billing: { tier: CloudTier | null; checkoutEnabled: boolean; manageEnabled: boolean; availableTiers?: CloudTier[]; paidUntil?: string };
+};
+export type CloudLibrary = { scope: string; canWrite: boolean; usedBytes: number; quotaBytes: number; decks: CloudDeck[] };
+
 export const api = {
+	// Only the local main window. No app token crosses the native boundary.
+	partyStatus: () => invoke<PartyStatus>("party_status"),
+	partySignIn: () => invoke<PartyStatus>("party_sign_in"),
+	partyCancel: () => invoke<void>("party_cancel"),
+	partySignOut: () => invoke<void>("party_sign_out"),
+	// Only native app windows can use the private library. The opaque scope pins
+	// a choice made in this window; it cannot confer access or a subscription.
+	cloudStatus: (dir: string | null) => invoke<CloudStatus>("cloud_status", { dir }),
+	cloudLibrary: () => invoke<CloudLibrary>("cloud_library"),
+	cloudPlan: () => invoke<CloudPlan>("cloud_plan"),
+	// Native opens a validated first-party checkout or Paddle customer portal.
+	// The desktop UI receives neither a login credential nor a payment URL.
+	cloudBilling: (scope: string, tier: CloudTier | null) => invoke<void>("cloud_billing", { scope, tier }),
+	cloudRun: (dir: string, optIn: string | null) => invoke<{ deckId: string; revision: number; received: boolean }>("cloud_run", { dir, optIn }),
+	cloudDisconnect: (dir: string) => invoke<void>("cloud_disconnect", { dir }),
+	cloudRestore: (scope: string, deckId: string, revision: number, dest: string, follow: boolean) =>
+		invoke<void>("cloud_restore", { scope, deckId, revision, dest, follow }),
 	readText: (root: string, rel: string) => invoke<string>("fs_read_text", { root, rel }),
 	clipText: () => invoke<string>("clip_text"),
 	writeText: (root: string, rel: string, text: string) => invoke<void>("fs_write_text", { root, rel, text }),

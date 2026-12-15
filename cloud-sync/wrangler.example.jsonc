@@ -1,0 +1,19 @@
+{
+  "name": "decko-ppt-sync-staging",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-12-01",
+  "workers_dev": false,
+  "preview_urls": false,
+  "observability": { "enabled": false },
+  "vars": { "SYNC_ENABLED": "false", "BILLING_ENABLED": "false", "PPT_BILLING_ENV": "sandbox" },
+  "d1_databases": [
+    { "binding": "DB", "database_name": "decko-ppt-sync-staging", "database_id": "REPLACE_WITH_PRIVATE_STAGING_D1_ID", "migrations_dir": "migrations" }
+  ],
+  "r2_buckets": [{ "binding": "BLOBS", "bucket_name": "decko-ppt-sync-staging" }],
+  "services": [
+    { "binding": "IDENTITY", "service": "decko-ppt-issuer-staging" },
+    { "binding": "ENTITLEMENTS", "service": "decko-ppt-entitlements-staging", "entrypoint": "EntitlementReader" },
+    { "binding": "BILLING", "service": "decko-ppt-entitlements-staging", "entrypoint": "PptBilling" }
+  ],
+  "triggers": { "crons": ["17 * * * *"] }
+}

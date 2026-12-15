@@ -13,6 +13,7 @@ mod audience;
 mod branch;
 pub mod cli;
 mod claude;
+mod cloud;
 mod collab;
 mod control;
 mod deckmerge;
@@ -27,6 +28,7 @@ pub mod legacy;
 mod mcp;
 mod metafile;
 mod p2p;
+mod party;
 mod peers;
 mod project;
 mod pptsnap;
@@ -85,6 +87,7 @@ pub fn run() {
 		.manage(control::Control::new())
 		.manage(collab::Collab::default())
 		.manage(runner::Runners::default())
+		.manage(party::Party::default())
 		.manage(p2p::P2p::default())
 		.manage(collab::JoinLinks::default())
 		.manage(windows::Windows::default())
@@ -118,6 +121,17 @@ pub fn run() {
 			std::thread::spawn(move || responder.respond(serve(&app, req.uri().path(), range.as_deref())));
 		})
 		.invoke_handler(tauri::generate_handler![
+			cloud::cloud_status,
+			cloud::cloud_library,
+			cloud::cloud_plan,
+			cloud::cloud_billing,
+			cloud::cloud_run,
+			cloud::cloud_disconnect,
+			cloud::cloud_restore,
+			party::party_status,
+			party::party_sign_in,
+			party::party_cancel,
+			party::party_sign_out,
 			fsx::fs_read_text,
 			fsx::clip_text,
 			fsx::fs_write_text,

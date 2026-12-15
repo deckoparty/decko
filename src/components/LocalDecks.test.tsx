@@ -84,7 +84,9 @@ describe("로컬 덱 개수 제한 없음", () => {
 		try {
 			await act(async () => root.render(<Settings tab="update" onClose={() => {}} />));
 			expect(host.querySelector("nav")?.textContent).toContain("업데이트");
-			expect(host.textContent).not.toMatch(/요금제|구독하기|Decko Pro/);
+			const update = host.querySelector(".pane");
+			expect(update?.textContent).toContain("업데이트");
+			expect(update?.textContent).not.toMatch(/연간|구독하기|Decko Pro/);
 		} finally {
 			act(() => root.unmount());
 		}
