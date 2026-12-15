@@ -32,6 +32,29 @@ permissions:
   contents: read
 
 jobs:
+  cloud-sync-check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: "${{ inputs.sha }}"
+          persist-credentials: false
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: |
+            cloud-sync/package-lock.json
+            cloud-entitlements/package-lock.json
+      - name: Verify the Decko PPT sync and entitlement contracts
+        run: |
+          npm --prefix cloud-sync ci
+          npm --prefix cloud-entitlements ci
+          npm --prefix cloud-sync run typecheck
+          npm --prefix cloud-entitlements run typecheck
+          npm --prefix cloud-sync test
+          npm --prefix cloud-entitlements test
+          npm --prefix cloud-entitlements run test:sync
   check:
     runs-on: windows-latest
     steps:
@@ -61,6 +84,7 @@ jobs:
         working-directory: src-tauri
 
   macos:
+    needs: cloud-sync-check
     runs-on: macos-15
     steps:
       - uses: actions/checkout@v5
@@ -77,6 +101,7 @@ jobs:
         run: node .github/scripts/set-version.mjs
       - name: macOS 설치 이미지 빌드
         env:
+          DECKO_CLOUD_SYNC_URL: ${{ (github.ref_type == 'tag' || github.event_name == 'workflow_dispatch') && vars.DECKO_CLOUD_SYNC_URL == 'https://sync.decko.party' && 'https://sync.decko.party' || '' }}
           APPLE_CERTIFICATE: ${{ (github.ref_type == 'tag' || github.event_name == 'workflow_dispatch') && secrets.APPLE_CERTIFICATE || '' }}
           APPLE_CERTIFICATE_PASSWORD: ${{ (github.ref_type == 'tag' || github.event_name == 'workflow_dispatch') && secrets.APPLE_CERTIFICATE_PASSWORD || '' }}
           APPLE_SIGNING_IDENTITY: ${{ (github.ref_type == 'tag' || github.event_name == 'workflow_dispatch') && secrets.APPLE_SIGNING_IDENTITY || '' }}
@@ -116,6 +141,7 @@ jobs:
   # 2026.12.02 : check 를 기다리지 않고 함께 돈다(4분 단축). automerge 가 부를 때는 PR 에서 같은 검사를 이미 통과했다.
   #              병합 사이 main 이 앞서 나가 병합 결과가 깨졌으면 릴리즈는 나가고 check 만 빨갛게 남는다
   windows:
+    needs: cloud-sync-check
     if: github.ref_type == 'tag' || (github.event_name == 'workflow_dispatch' && !inputs.macos_only)
     runs-on: windows-latest
     permissions:
@@ -154,6 +180,7 @@ jobs:
         if: env.HAS_KEY == 'true'
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          DECKO_CLOUD_SYNC_URL: ${{ (github.ref_type == 'tag' || github.event_name == 'workflow_dispatch') && vars.DECKO_CLOUD_SYNC_URL == 'https://sync.decko.party' && 'https://sync.decko.party' || '' }}
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
         with:

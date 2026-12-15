@@ -1,0 +1,19 @@
+{
+  "name": "decko-ppt-cloud-sync",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=24"
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "test": "node --test test/*.test.mjs",
+    "rehearse": "npm run typecheck && node test/rehearse.mjs"
+  },
+  "devDependencies": {
+    "@cloudflare/workers-types": "5.20261207.1",
+    "esbuild": "0.28.2",
+    "miniflare": "5.20261207.1",
+    "typescript": "6.0.3"
+  }
+}

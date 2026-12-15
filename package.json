@@ -12,7 +12,7 @@
     "build": "tsc && vite build",
     "tauri": "tauri",
     "typecheck": "tsc --noEmit",
-    "test": "vitest run"
+    "test": "vitest run --dir src"
   },
   "dependencies": {
     "@tauri-apps/api": "^2",

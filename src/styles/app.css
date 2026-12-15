@@ -2819,6 +2819,9 @@ textarea.field { height: auto; padding: 8px 10px; line-height: 1.5; resize: vert
 .ask-acts button:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 .ask-acts .send.danger { background: var(--err); color: #fff; }
 @keyframes ask-in { from { opacity: 0; transform: translateY(6px) scale(0.98); } }
+.pl-meter { appearance: none; -webkit-appearance: none; display: block; width: 100%; height: 6px; }
+.pl-meter::-webkit-meter-bar { background: var(--hair-2); border: 0; border-radius: 3px; }
+.pl-meter::-webkit-meter-optimum-value { background: var(--accent); border-radius: 3px; }
 @media (prefers-reduced-motion: reduce) { .ask-scrim, .ask-dlg { animation: none; } }
 
 /* 인쇄 창 (Print.tsx) — 왼쪽 설정 · 오른쪽 A4 미리 보기 */
@@ -3124,3 +3127,31 @@ textarea.field { height: auto; padding: 8px 10px; line-height: 1.5; resize: vert
 .sp-card { display: flex; flex-direction: column; padding: 28px; min-height: 0; }
 .sp-bars { flex: 1; min-height: 0; display: flex; align-items: flex-end; gap: 14px; }
 .sp-bars i { flex: 1; }
+
+/* Cloud: compact native settings rows, no modal over the editor. */
+.settings .cloud-line, .settings .cloud-message { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; padding: 12px 0; }
+.settings .cloud-line { border-bottom: 1px solid var(--hair); }
+.settings .cloud-item { display: grid; flex: 1 1 170px; gap: 3px; min-width: 0; }
+.settings .cloud-item b { font-weight: 550; overflow-wrap: anywhere; }
+.settings .cloud-message { color: var(--dim); line-height: 1.5; }
+.settings .cloud-message span { flex: 1 1 210px; }
+.settings .cloud meter { width: min(150px, 100%); }
+.settings .cloud h4 { margin: 24px 0 4px; font-weight: 600; }
+.settings .cloud .link { color: var(--dim); min-height: 28px; }
+.settings .cloud .link:hover:not(:disabled) { color: var(--text); text-decoration: underline; }
+.settings .cloud .link:disabled { opacity: 0.55; }
+.settings .cloud-plan .cloud-line { justify-content: space-between; }
+.settings .cloud-plan .cloud-line > .note { flex: 1 1 210px; color: var(--dim); }
+.cloud-usage { padding: 18px 0; display: grid; gap: 10px; }
+.cloud-usage > div { display: flex; justify-content: space-between; font-variant-numeric: tabular-nums; }
+.settings .cloud .cloud-usage meter { width: 100%; }
+.cloud-tiers { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(130px, 100%), 1fr)); gap: 8px; margin-top: 16px; }
+.cloud-tiers button { display: grid; gap: 5px; padding: 14px; text-align: left; background: var(--raise); border-radius: var(--r-float); }
+.cloud-tiers b { font-size: 18px; font-weight: 600; }
+.cloud-tiers span { color: var(--dim); font-variant-numeric: tabular-nums; }
+.cloud-tiers button[aria-pressed="true"] { box-shadow: inset 0 0 0 1.5px var(--accent); }
+.cloud-tiers button:not(:disabled):hover { background: var(--raise-2); }
+.cloud-plan .cloud-buy { background: var(--text); color: var(--bg); height: 34px; font-weight: 600; }
+.cloud-plan .cloud-buy:hover:not(:disabled) { background: var(--text); opacity: 0.85; }
+.cloud-plan .cloud-buy:focus-visible { outline: 1.5px solid var(--accent); outline-offset: 2px; }
+.cloud-plan .cloud-caption { line-height: 1.5; margin: 14px 0; color: var(--dim); }

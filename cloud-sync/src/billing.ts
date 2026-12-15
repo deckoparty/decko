@@ -1,0 +1,119 @@
+import { body, bytes, type Env, HttpError, json, privateHeaders } from "./protocol";
+
+const productUrl = "https://entitlements.internal/v1/decko_ppt/";
+const billingUrl = "https://billing.internal/v1/";
+const tiers = { "10gb": 10_000_000_000, "50gb": 50_000_000_000, "100gb": 100_000_000_000 } as const;
+type Tier = keyof typeof tiers;
+
+function tier(value: unknown): value is Tier {
+  return typeof value === "string" && Object.hasOwn(tiers, value);
+}
+
+function configured(env: Env) {
+  return env.BILLING_ENABLED === "true" && !!env.BILLING
+    && (env.PPT_BILLING_ENV === "live" || env.PPT_BILLING_ENV === "sandbox");
+}
+
+// Only a bound, authenticated billing ledger can grant a tier. Fail closed
+// on old annual grants, missing fields, bad account/price mappings, or expiry.
+export async function membership(env: Env, account: string) {
+  const result: { quotaBytes: number; billing: {
+    tier: Tier | null; checkoutEnabled: boolean; manageEnabled: boolean; availableTiers?: Tier[];
+    paidUntil?: string;
+  } } = { quotaBytes: 0, billing: { tier: null, checkoutEnabled: false, manageEnabled: false } };
+  const response = await env.ENTITLEMENTS.fetch(productUrl + account, { redirect: "manual" });
+  if (response.status === 404) return result;
+  if (response.status !== 200) throw new HttpError(503, "subscription_unavailable");
+  const value = await response.json<Record<string, unknown>>();
+  if (value.accountId !== account || value.product !== "decko_ppt") return result;
+  if (value.status === "active" && tier(value.tier) && tiers[value.tier] === value.quotaBytes
+    && typeof value.expiresAt === "string") {
+    const expiry = Date.parse(value.expiresAt);
+    if (Number.isFinite(expiry) && new Date(expiry).toISOString() === value.expiresAt && expiry > Date.now()) {
+      result.billing.tier = value.tier;
+      result.quotaBytes = tiers[value.tier];
+      result.billing.paidUntil = value.expiresAt;
+    }
+  }
+  if (configured(env)) {
+    result.billing.checkoutEnabled = value.status === "inactive" && value.checkoutEnabled === true;
+    result.billing.manageEnabled = value.manageEnabled === true;
+    // A hint only. The billing ledger must reserve capacity atomically when
+    // creating checkout. Never return inventory or other accounts' usage.
+    if (Object.hasOwn(value, "availableTiers")) {
+      const list = value.availableTiers;
+      const allowed = Array.isArray(list) && list.every(tier) ? new Set<Tier>(list) : new Set<Tier>();
+      result.billing.availableTiers = Object.keys(tiers).filter(tier).filter(id => allowed.has(id));
+      if (!result.billing.availableTiers.length) result.billing.checkoutEnabled = false;
+    }
+  }
+  return result;
+}
+
+function internal(env: Env, action: "can-erase" | "erase" | "checkout" | "manage", data: object) {
+  if (!env.BILLING) throw new HttpError(503, "billing_unavailable");
+  return env.BILLING.fetch(billingUrl + action, {
+    method: "POST", redirect: "manual", headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(data),
+  });
+}
+
+// No HTTP path reaches this preflight. It must never authorize an erase by
+// itself: the ledger checks again atomically when unlinking the account.
+export async function billingPreflight(env: Env, accountId: string): Promise<"allowed" | "subscription" | "retry"> {
+  try {
+    const result = await internal(env, "can-erase", { accountId });
+    if (result.status === 200) return "allowed";
+    if (result.status === 409) return "subscription";
+  } catch {
+    // No state change on provider failure or a missing service binding.
+  }
+  return "retry";
+}
+
+// No HTTP path reaches this operation. The issuer calls the dedicated RPC
+// only for explicit account erasure. This is not a subscription cancellation.
+export async function unlinkBilling(env: Env, accountId: string) {
+  return (await internal(env, "erase", { accountId })).status === 200;
+}
+
+export async function billingAction(req: Request, env: Env, accountId: string, action: "checkout" | "manage") {
+  if (!configured(env)) throw new HttpError(503, "billing_unavailable");
+  const data = await body(req, 1024);
+  const checkout = action === "checkout";
+  if (!data || typeof data !== "object" || Array.isArray(data) || Object.keys(data).length !== (checkout ? 1 : 0)
+    || (checkout && (!("tier" in data) || !tier(data.tier)))) {
+    throw new HttpError(400, "invalid_billing_request");
+  }
+  const { billing } = await membership(env, accountId);
+  if (!(checkout ? billing.checkoutEnabled : billing.manageEnabled)) throw new HttpError(409, "billing_not_available");
+  if (checkout && billing.availableTiers && !billing.availableTiers.includes((data as { tier: Tier }).tier)) {
+    throw new HttpError(409, "billing_not_available");
+  }
+  const response = await internal(env, action, { ...data, accountId });
+  if (response.status === 409 || response.status === 422) throw new HttpError(response.status, "billing_not_available");
+  if (response.status !== 200) throw new HttpError(503, "billing_unavailable");
+  const { url } = await response.json<{ url: unknown }>();
+  const pattern = checkout ? /^https:\/\/decko\.party\/checkout\/\?_ptxn=txn_[a-z0-9]{26}$/
+    : env.PPT_BILLING_ENV === "sandbox"
+      ? /^https:\/\/sandbox-customer-portal\.paddle\.com\/cpl_[a-z0-9]{26}$/
+      : /^https:\/\/customer-portal\.paddle\.com\/cpl_[a-z0-9]{26}$/;
+  if (typeof url !== "string" || !pattern.test(url)) throw new HttpError(503, "billing_unavailable");
+  return json({ url });
+}
+
+// Revocations and refunds must continue even during a sync or checkout pause.
+// No bearer, cookie, identity assertion or other client header is forwarded.
+// The private billing worker verifies Paddle's signature over the original bytes.
+export async function webhook(req: Request, env: Env) {
+  const signature = req.headers.get("Paddle-Signature");
+  if (!signature || signature.length > 2048) throw new HttpError(401, "invalid_signature");
+  if (!env.BILLING) throw new HttpError(503, "billing_unavailable");
+  const response = await env.BILLING.fetch(billingUrl + "webhook", {
+    method: "POST", redirect: "manual",
+    headers: { "Content-Type": "application/json", "Paddle-Signature": signature },
+    body: await bytes(req, 256 * 1024),
+  });
+  const code = [200, 400, 401, 413].includes(response.status) ? response.status : 503;
+  return new Response(null, { status: code, headers: privateHeaders });
+}

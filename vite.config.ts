@@ -7,6 +7,7 @@ const host = process.env.TAURI_DEV_HOST;
 
 export default defineConfig(() => ({
 	plugins: [react()],
+	define: { __DECKO_CLOUD_READY__: JSON.stringify(process.env.DECKO_CLOUD_SYNC_URL === "https://sync.decko.party") },
 	resolve: { alias: { "@": path.resolve(__dirname, "./src") } },
 	clearScreen: false,
 	build: { chunkSizeWarningLimit: 1600 },
