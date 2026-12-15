@@ -13,6 +13,7 @@ mod audience;
 mod branch;
 pub mod cli;
 mod claude;
+mod cloud;
 mod collab;
 mod control;
 mod deckmerge;
@@ -129,6 +130,11 @@ pub fn run() {
 			fsx::abs_read_bytes,
 			fsx::abs_copy_in,
 			fsx::abs_write_bytes,
+			cloud::cloud_session,
+			cloud::cloud_login,
+			cloud::cloud_logout,
+			cloud::cloud_api,
+			cloud::cloud_sync_run,
 			project::app_paths,
 			project::settings_load,
 			project::settings_save,

@@ -49,6 +49,13 @@ jobs:
       - run: npm run build
       # 화면 쪽 순수 함수 시험 (vitest) — 쪽 설정 · 점검 요청 · 덱 여백 규칙
       - run: npm test
+      # 2026.12.15 : 클라우드 동기화 서버(cloud/ · Cloudflare Worker) — 인증 · 구독 · 용량 · 동기화 규칙 시험. 배포는 하지 않는다
+      - run: npm ci
+        working-directory: cloud
+      - run: npm run typecheck
+        working-directory: cloud
+      - run: npm test
+        working-directory: cloud
       - run: cargo check
         working-directory: src-tauri
       # 2026.12.02 : 시험 실행이 81초였다 — 판 관리 · 동기화 시험이 git 을 시험마다 수십 번씩 띄운다.

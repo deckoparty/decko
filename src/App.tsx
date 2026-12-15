@@ -1,3 +1,4 @@
+import { startCloud } from "./lib/cloud";
 import { useEffect, useState } from "react";
 import { ContextMenu, useDefaultMenu } from "./components/ContextMenu";
 import Crash from "./components/Crash";
@@ -10,7 +11,6 @@ import { PrintHost } from "./components/Print";
 import Settings, { type SettingsTab } from "./components/Settings";
 import TitleBar from "./components/TitleBar";
 import AskBox from "./components/AskBox";
-import PlanSheet from "./components/PlanSheet";
 import Workspace from "./components/Workspace";
 import { onAppCmd } from "./lib/appCmd";
 import { watchKeepInView } from "./lib/keepInView";
@@ -68,6 +68,8 @@ export default function App() {
 	useEffect(() => { if (onboard) setSettings(false); }, [onboard]);
 	// 앱 밖 Claude Code 의 CLI 명령을 받기 시작한다 — 저장 폴더 · 템플릿을 읽은 뒤라야 새 덱을 만든다
 	useEffect(() => { if (host) startRemote().catch((e) => console.error("제어 통로", e)); }, [host]);
+	// 클라우드 동기화 — 켜 둔 사람만 1분마다 돈다 (cloud.ts). 꺼져 있으면 서버를 부르지 않는다
+	useEffect(() => { if (host) startCloud(); }, [host]);
 	// 업데이트를 설치하며 다시 켰으면 그때 열려 있던 덱을 다시 연다
 	useEffect(() => { if (host) resumeAfterUpdate(); }, [host]);
 	// 「새 창」으로 연 창 — 받은 덱을 연다. 덱이 없으면 처음 화면
@@ -124,7 +126,6 @@ export default function App() {
 			<DropZone />
 			<ExtLayer />
 			<AskBox />
-			<PlanSheet />
 		</div>
 	);
 }

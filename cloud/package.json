@@ -1,0 +1,19 @@
+{
+	"name": "decko-cloud",
+	"private": true,
+	"version": "0.1.0",
+	"type": "module",
+	"description": "Decko 클라우드 동기화 서버 (Cloudflare Workers + D1 + R2)",
+	"scripts": {
+		"dev": "wrangler dev",
+		"typecheck": "tsc --noEmit",
+		"test": "vitest run"
+	},
+	"devDependencies": {
+		"@cloudflare/workers-types": "^4",
+		"@types/node": "^24.19.2",
+		"typescript": "~6.0.3",
+		"vitest": "^5.1.2",
+		"wrangler": "^4"
+	}
+}

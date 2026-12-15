@@ -1,9 +1,9 @@
 // 앱 설정 — %APPDATA%/party.decko/settings.json 한 파일. 모양은 여기서 정하고 Rust 는 읽고 쓰기만 한다.
+import { type CloudSettings, FREE_CLOUD, normCloud } from "./cloudShape";
 import { emit, listen } from "@tauri-apps/api/event";
 import { create } from "zustand";
 import { api } from "./api";
 import { type Catalog, EMPTY_CATALOG, normCatalog } from "./catalog";
-import { FREE_PLAN, normPlan, type Plan } from "./planShape";
 import { remote } from "./transport";
 
 /** 협업 브라우저의 설정 — 그 브라우저에만 남긴다 (이름 · 말 · 테마). 호스트 설정 파일은 원격에서 읽지도 쓰지도 않는다 */
@@ -111,8 +111,8 @@ export interface Settings {
 	onboarded: boolean;
 	/** 덱 화면 따라 하기(Tour.tsx)를 한 번 보였는지 (2026.12.04). 처음 설치에서만 false 로 시작해, 처음 연 덱에서 저절로 한 번 돈다 */
 	toured: boolean;
-	/** 요금제 (plan.ts · 2026.12.10). 무료면 덱 FREE_DECKS 개까지, Pro 면 until 까지 제한 없음 */
-	plan: Plan;
+	/** 클라우드 동기화 (cloud.ts · 2026.12.15). 기본은 꺼짐 — 로컬만 쓴다. 전체 또는 고른 덱만 동기화한다 */
+	cloud: CloudSettings;
 }
 /** 만들 방향. pptx: PowerPoint 에서 고칠 덱 · web: 앱 화면 · HTML 로 보일 덱 (prompt.ts targetRules) */
 export type DeckTarget = "pptx" | "web";
@@ -192,7 +192,7 @@ export const DEFAULTS: Settings = {
 	target: "pptx",
 	onboarded: false,
 	toured: false,
-	plan: FREE_PLAN,
+	cloud: FREE_CLOUD,
 };
 
 export const templateId = () => "t" + Math.random().toString(36).slice(2, 8);
@@ -238,7 +238,7 @@ export const merge = (v: any): Settings => {
 		// 처음 설정은 설정 파일이 없을 때(처음 설치)만 띄운다. 이 칸이 없는 옛 설정은 이미 쓰던 사람이라 마친 것으로 본다
 		onboarded: v == null ? false : v.onboarded !== false,
 		toured: v == null ? false : v.toured !== false,
-		plan: normPlan(v?.plan),
+		cloud: normCloud(v?.cloud),
 	};
 };
 

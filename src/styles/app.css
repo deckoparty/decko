@@ -2819,40 +2819,37 @@ textarea.field { height: auto; padding: 8px 10px; line-height: 1.5; resize: vert
 .ask-acts button:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 .ask-acts .send.danger { background: var(--err); color: #fff; }
 @keyframes ask-in { from { opacity: 0; transform: translateY(6px) scale(0.98); } }
-/* 요금제 설명 페이지 (PlanSheet.tsx · 2026.12.10) — 무료와 Decko Pro 를 나란히 */
-.plan-sheet { position: relative; width: min(620px, calc(100vw - 48px)); padding: 28px 28px 20px; background: var(--bg); border-radius: var(--r-float); outline: 1px solid var(--hair-2); box-shadow: var(--shadow); animation: ask-in 0.16s ease-out; }
-.plan-sheet h2 { margin: 0 0 6px; font-size: 22px; font-weight: 700; color: var(--text); }
-.plan-sub { margin: 0 0 20px; font-size: 13px; color: var(--dim); }
-.plan-x { position: absolute; top: 12px; right: 12px; width: 28px; height: 28px; border-radius: var(--r-ctl); font-size: 18px; color: var(--dim); }
-.plan-x:hover { background: var(--hair); color: var(--text); }
-.plan-cards { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
-.plan-card { padding: 16px 18px; border-radius: var(--r-float); outline: 1px solid var(--hair-2); outline-offset: -1px; }
-.plan-card.pro { outline: 2px solid var(--accent); outline-offset: -2px; }
-.plan-card h3 { margin: 0 0 6px; font-size: 14px; font-weight: 650; color: var(--text); }
-.plan-card.pro h3 { color: var(--accent); }
-.plan-price { font-size: 22px; font-weight: 700; color: var(--text); margin-bottom: 12px; }
-.plan-price small { font-size: 12px; font-weight: 500; color: var(--dim); }
-.plan-card ul { margin: 0; padding: 0; list-style: none; display: grid; gap: 6px; font-size: 13px; color: var(--text); }
-.plan-card li::before { content: "✓"; margin-right: 8px; color: var(--accent); }
-.plan-acts { display: flex; justify-content: flex-end; margin-top: 18px; }
-.plan-acts .send { height: 34px; padding: 0 18px; font-weight: 650; }
-.plan-on { font-size: 13px; color: var(--accent); font-weight: 650; }
-.plan-fine { margin: 12px 0 0; font-size: 11.5px; color: var(--dim); text-align: right; }
-/* 설정 › 요금제 — 무료는 사용한 덱 수, Pro 는 남은 날. 숫자와 가는 막대만 같은 자리에 둔다. */
-.pl-usage { padding: 8px 0 14px; border-bottom: 1px solid var(--hair); }
-.pl-top, .pl-action { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 6px 12px; }
-.pl-top { align-items: baseline; margin-bottom: 8px; }
-.pl-readout { display: inline-flex; align-items: center; gap: 4px; font-variant-numeric: tabular-nums; }
-.pl-help { position: relative; display: inline-flex; }
-.pl-help button { display: grid; place-items: center; width: 24px; height: 24px; border-radius: var(--r-ctl); color: var(--dim); }
-.pl-help button:hover { color: var(--text); }
-.pl-tip { position: absolute; z-index: 1; inset-inline-end: 0; top: 100%; width: max-content; max-width: 280px; padding: 7px 10px; border-radius: var(--r-ctl); background: var(--raise-2); color: var(--text); box-shadow: var(--shadow); outline: 1px solid var(--hair-2); font-size: 12px; line-height: 1.5; }
-.pl-meter { appearance: none; -webkit-appearance: none; display: block; width: 100%; height: 6px; }
+/* 설정 › 클라우드 (CloudSettings.tsx · 2026.12.15) — 요금제 4칸 · 구독 · 저장 공간 · 동기화 · 기기 */
+.cl-intro { margin: 0 0 14px; font-size: 13px; line-height: 1.6; color: var(--dim); }
+.cl-sec { padding: 14px 0; border-top: 1px solid var(--hair); }
+.cl-sec h4 { margin: 0 0 10px; font-size: 12.5px; font-weight: 650; color: var(--text); }
+.cl-line { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 12px; margin: 6px 0; font-size: 13px; }
+.cl-note { margin: 6px 0 0; font-size: 12px; line-height: 1.5; color: var(--dim); }
+.cl-warn { margin: 8px 0; padding: 8px 10px; border-radius: var(--r-ctl); background: var(--raise-2); outline: 1px solid var(--hair-2); outline-offset: -1px; font-size: 12.5px; line-height: 1.5; color: var(--text); }
+.cl-plans { display: grid; grid-template-columns: repeat(auto-fit, minmax(128px, 1fr)); gap: 10px; }
+.cl-plan { display: flex; flex-direction: column; gap: 6px; padding: 12px 12px 10px; border-radius: var(--r-float); outline: 1px solid var(--hair-2); outline-offset: -1px; font-size: 12.5px; }
+.cl-plan.on { outline: 2px solid var(--accent); outline-offset: -2px; }
+.cl-plan strong { font-size: 13.5px; color: var(--text); }
+.cl-price { font-size: 18px; font-weight: 700; color: var(--text); font-variant-numeric: tabular-nums; }
+.cl-price small { font-size: 11px; font-weight: 500; color: var(--dim); }
+.cl-plan ul { margin: 0 0 4px; padding: 0; list-style: none; display: grid; gap: 4px; color: var(--text); }
+.cl-plan li.dim { color: var(--faint); }
+.cl-plan button { margin-top: auto; }
+.cl-plan .cl-note { margin: 0; font-size: 11px; }
+.cl-cur { margin-top: auto; font-size: 12px; font-weight: 650; color: var(--accent); }
+.cl-decks, .cl-devs { margin: 8px 0 0; padding: 0; list-style: none; display: grid; gap: 4px; }
+.cl-decks li label { display: flex; align-items: center; gap: 8px; padding: 4px 2px; font-size: 13px; cursor: pointer; }
+.cl-dn { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cl-where { font-size: 11.5px; color: var(--faint); }
+.cl-devs li { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 6px 0; font-size: 13px; }
+.cl-devs span { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 8px; min-width: 0; }
+.cl-devs em { font-style: normal; font-size: 11px; color: var(--accent); }
+.cl-devs small { font-size: 11.5px; color: var(--faint); }
+.pl-meter { appearance: none; -webkit-appearance: none; display: block; width: 100%; height: 6px; margin-top: 6px; }
 .pl-meter::-webkit-meter-bar { background: var(--hair-2); border: 0; border-radius: 3px; }
 .pl-meter::-webkit-meter-optimum-value { background: var(--accent); border-radius: 3px; }
-.pl-note { margin: 6px 0 0; font-size: 12px; line-height: 1.5; color: var(--dim); }
-.pl-action { align-items: center; padding: 12px 0; border-bottom: 1px solid var(--hair); }
-.pl-action .pl-note { margin-top: 3px; }
+progress.pl-meter::-webkit-progress-bar { background: var(--hair-2); border-radius: 3px; }
+progress.pl-meter::-webkit-progress-value { background: var(--accent); border-radius: 3px; }
 @media (prefers-reduced-motion: reduce) { .ask-scrim, .ask-dlg { animation: none; } }
 
 /* 인쇄 창 (Print.tsx) — 왼쪽 설정 · 오른쪽 A4 미리 보기 */

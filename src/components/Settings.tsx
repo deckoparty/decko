@@ -6,7 +6,7 @@ import { getVersion } from "@tauri-apps/api/app";
 import { listen } from "@tauri-apps/api/event";
 import { ask, open, save } from "@tauri-apps/plugin-dialog";
 import { openUrl } from "@tauri-apps/plugin-opener";
-import { useEffect, useId, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { api, type Detected, type EngineModel, join, type RemoteInfo, type SkillSpot, type Tool } from "../lib/api";
 import { type Key, useT } from "../lib/i18n";
 import { withOld } from "../lib/legacy";
@@ -20,18 +20,18 @@ import { useDeck } from "../lib/store";
 import { stopHost } from "../lib/collab";
 import { SharePanel } from "./Collab";
 import { ColorSuggest } from "./ColorSuggest";
+import CloudPane from "./CloudSettings";
 import { ExtSettings } from "./Extensions";
 import { below, openMenu } from "./ContextMenu";
 import { Cover, coverBox } from "./TplPick";
 import { sameRatio, templateBase } from "../lib/formats";
 import { UsageRows } from "./Usage";
 import { useUpdate } from "../lib/updater";
-import { DAY_MS, FREE_DECKS, isPro, openPlanSheet, PRICE_YEAR, PRO_DAYS, setPro, usedDecks, won } from "../lib/plan";
 import { remote } from "../lib/transport";
 import { isMain } from "../lib/windows";
 
 export type SettingsTab = Tab;
-type Tab = "general" | "templates" | "agent" | "image" | "addins" | "collab" | "plan" | "update";
+type Tab = "general" | "templates" | "agent" | "image" | "addins" | "collab" | "cloud" | "update";
 
 function Seg<T extends string | number>({ value, options, onChange }: { value: T; options: { v: T; label: string }[]; onChange: (v: T) => void }) {
 	return (
@@ -68,8 +68,8 @@ export default function Settings({ onClose, tab: first = "general" }: { onClose:
 		addEventListener("mousedown", k);
 		return () => removeEventListener("mousedown", k);
 	}, [onClose]);
-	const tabs: Tab[] = ["general", "templates", "agent", "image", "addins", "collab", "plan", "update"];
-	const names: Record<Tab, Key> = { general: "general", templates: "templates", agent: "agent", image: "image", addins: "addins", collab: "collab", plan: "planTab", update: "update" };
+	const tabs: Tab[] = ["general", "templates", "agent", "image", "addins", "collab", "cloud", "update"];
+	const names: Record<Tab, Key> = { general: "general", templates: "templates", agent: "agent", image: "image", addins: "addins", collab: "collab", cloud: "cloudTab", update: "update" };
 	return (
 		<>
 		<div className="settings-scrim" aria-hidden />
@@ -87,7 +87,7 @@ export default function Settings({ onClose, tab: first = "general" }: { onClose:
 				{tab === "image" && <Images />}
 				{tab === "addins" && <ExtSettings />}
 				{tab === "collab" && <Collab />}
-				{tab === "plan" && <PlanPane />}
+				{tab === "cloud" && <CloudPane />}
 				{tab === "update" && <Update />}
 			</div>
 		</div>
@@ -807,103 +807,6 @@ function Collab() {
 			<Row k=""><span className="note" style={{ whiteSpace: "normal" }}>{t("shareWhere")}</span></Row>
 		</>
 	);
-}
-
-/** 무료는 덱 사용량, Pro 는 남은 이용 기간을 막대 하나로 읽는다. 구독 안내는 PlanSheet 에 둔다. */
-function PlanPane() {
-	const t = useT();
-	const plan = useSettings((x) => x.s.plan);
-	const ko = useSettings((x) => x.s.lang) === "ko";
-	const [used, setUsed] = useState<number | null | undefined>(undefined);
-	useEffect(() => {
-		let active = true;
-		usedDecks().then((n) => { if (active) setUsed(n); }, () => { if (active) setUsed(null); });
-		return () => { active = false; };
-	}, []);
-	const pro = isPro(plan);
-	const days = Math.max(0, Math.ceil((plan.until - Date.now()) / DAY_MS));
-	const count = used === undefined ? "…" : used === null ? t("planDeckCountError")
-		: t("planDeckCount").replace("{used}", String(used)).replace("{max}", String(FREE_DECKS));
-	const daysLeft = t("planDaysLeft").replace("{n}", String(days));
-	const until = new Date(plan.until).toLocaleDateString(ko ? "ko-KR" : "en-US", { year: "numeric", month: "short", day: "numeric" });
-	return (
-		<>
-			<div className="pl-usage">
-				<div className="pl-top">
-					<strong>{pro ? "Decko Pro" : t("planFreeName")}</strong>
-					<span className="pl-readout">
-						{pro ? daysLeft : count}
-						{!pro && typeof used === "number" && <PlanCountHelp />}
-					</span>
-				</div>
-				{pro ? (
-					<>
-						<PlanMeter value={days} max={PRO_DAYS} label={t("planTimeLeft")} text={daysLeft} />
-						<p className="pl-note">{t("planUntil").replace("{date}", until)}</p>
-					</>
-				) : typeof used === "number" && (
-					<>
-						<PlanMeter value={used} max={FREE_DECKS} label={t("planDeckUsage")} text={count} />
-						{used >= FREE_DECKS && <p className="pl-note">{t("planFullNote")}</p>}
-					</>
-				)}
-			</div>
-			<div className="pl-action">
-				{pro ? (
-					<span>{typeof used === "number" ? t("planProDecks").replace("{n}", String(used)) : t("planP1")}</span>
-				) : (
-					<div>
-						<strong>Decko Pro</strong>
-						<p className="pl-note">{t("planP1")} · {won(PRICE_YEAR, ko)}{t("planPerYear")}</p>
-					</div>
-				)}
-				<button className="ghost" onClick={(e) => {
-					// WebKit 에서는 클릭이 단추에 초점을 주지 않을 수 있어, 안내를 닫고 돌아올 곳을 직접 잡는다.
-					e.currentTarget.focus();
-					openPlanSheet();
-				}}>{t(pro ? "planSee" : "planSubscribe")}</button>
-			</div>
-			{import.meta.env.DEV && (
-				<Row k={t("planDev")}>
-					<Seg value={pro ? 1 : 0} options={[{ v: 1, label: "Pro" }, { v: 0, label: t("planFreeName") }]} onChange={(v) => setPro(!!v)} />
-					<span className="note">{t("planDevHint")}</span>
-				</Row>
-			)}
-		</>
-	);
-}
-
-function PlanCountHelp() {
-	const t = useT();
-	const id = useId();
-	const [show, setShow] = useState(false);
-	useEffect(() => {
-		if (!show) return;
-		const dismiss = (e: KeyboardEvent) => {
-			if (e.key !== "Escape") return;
-			e.stopPropagation();
-			setShow(false);
-		};
-		addEventListener("keydown", dismiss, true);
-		return () => removeEventListener("keydown", dismiss, true);
-	}, [show]);
-	return (
-		<span className="pl-help" onMouseEnter={() => setShow(true)}
-			onMouseLeave={(e) => { if (!e.currentTarget.contains(document.activeElement)) setShow(false); }}>
-			<button type="button" aria-label={t("planDeckCountHelp")} aria-describedby={id}
-				onFocus={() => setShow(true)} onBlur={() => setShow(false)} onClick={() => setShow(true)}>
-				<svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" aria-hidden="true">
-					<circle cx="8" cy="8" r="6" /><path d="M8 7.5v3.5M8 5v.5" strokeLinecap="round" />
-				</svg>
-			</button>
-			<span id={id} className="pl-tip" role="tooltip" hidden={!show}>{t("planFreeNote")}</span>
-		</span>
-	);
-}
-
-function PlanMeter({ value, max, label, text }: { value: number; max: number; label: string; text: string }) {
-	// 상한을 넘더라도 실제 덱 수는 글로 남기고 막대만 상한에서 멈춘다.
-	return <meter className="pl-meter" min={0} max={max} value={Math.min(value, max)} aria-label={label} aria-valuetext={text} />;
 }
 
 function Update() {

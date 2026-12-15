@@ -177,6 +177,13 @@ export const api = {
 	/** 팀원 PC 의 Claude 로 돌린다 (collab.rs claude_run_remote) — claudeRun 과 같은 답 */
 	claudeRunRemote: (spec: { turn: string; dir: string; work?: string; device: string; prompt: string; system: string; resume?: string | null; sessionId?: string | null }) => invoke<{ code: number; stderr: string }>("claude_run_remote", { spec }),
 
+	/** 클라우드 동기화 (cloud.rs) — 토큰은 Rust 가 쥐고 화면에는 주지 않는다 */
+	cloudSession: () => invoke<{ linked: boolean; email?: string; name?: string; server: string }>("cloud_session"),
+	cloudLogin: () => invoke<{ linked: boolean; email?: string }>("cloud_login"),
+	cloudLogout: () => invoke<void>("cloud_logout"),
+	cloudApi: (method: string, path: string, body: unknown = null) => invoke<{ status: number; body: any }>("cloud_api", { method, path, body }),
+	cloudSyncRun: (library: string, decks: string[] | null) => invoke<import("./cloud").SyncReport>("cloud_sync_run", { library, decks }),
+
 	toolsDetect: () => invoke<Tool[]>("tools_detect"),
 	imageGenerate: (spec: { provider: string; prompt: string; out: string; apiKey?: string; model?: string; size?: string }) => invoke<string>("image_generate", { spec }),
 	fontIndex: () => invoke<FontFace[]>("font_index"),

@@ -75,6 +75,6 @@ Apple Silicon Mac용으로 공증된 DMG는 [GitHub 릴리스](https://github.co
 
 ## 더 알아보기
 
-[사용 설명서](docs/guide.md) · [버전과 브랜치](docs/history.md) · [PPTX 내보내기](docs/pptx.md) · [움직이는 슬라이드](docs/web.md) · [공유](docs/sharing.md) · [터미널에서 쓰기](docs/claude-code.md) · [추가 기능](docs/extensions.md)
+[사용 설명서](docs/guide.md) · [클라우드 동기화](docs/cloud.md) · [버전과 브랜치](docs/history.md) · [PPTX 내보내기](docs/pptx.md) · [움직이는 슬라이드](docs/web.md) · [공유](docs/sharing.md) · [터미널에서 쓰기](docs/claude-code.md) · [추가 기능](docs/extensions.md)
 
 버그와 제안은 [이슈](https://github.com/deckoparty/decko/issues)로 알려 주세요. 기여 방법은 [CONTRIBUTING.md](CONTRIBUTING.md), 보안 문제는 [SECURITY.md](SECURITY.md)에 있어요. [MIT 라이선스](LICENSE)

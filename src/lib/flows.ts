@@ -13,7 +13,6 @@ import { tNow } from "./i18n";
 import { HeldElsewhere } from "./windows";
 import { place } from "./catalog";
 import { asNew, exportedHtml } from "./legacy";
-import { canAddDeck } from "./plan";
 
 /** 처음 화면이 지금 보고 있는 폴더 — Library 가 정하고, 처음 화면을 떠나면 비운다. 거기서 만들거나 가져온 덱을 그 폴더에 넣는다.
  *  2026.12.03 : 폴더를 보면서 만든 덱이 미분류로 가서, 돌아와 보면 보던 폴더에 없었다.
@@ -45,7 +44,6 @@ const titleOf = (brief: string) => {
  *  2026.12.04 : opts.target 은 처음 화면에서 고른 만들 방향. 없으면 설정의 기본값 (createDeck) */
 export async function startNew(brief: string, template?: string, name?: string, opts: { title?: string; size?: { w: number; h: number }; target?: DeckTarget } = {}) {
 	// 무료는 덱 3개까지 — 넘으면 결제 안내만 띄우고 만들지 않는다 (plan.ts · 2026.12.10)
-	if (!(await canAddDeck())) return;
 	const s = useSettings.getState().s;
 	const into = homeFolder.id;
 	const staged = useAttach.getState().staged;
@@ -106,7 +104,6 @@ export async function importDeck(path: string, step: (i: number, n: number) => v
 /** PPTX 가져오기는 화면을 막지 않는다 — 오른쪽 아래 작은 진행 막대(jobs)만 띄우고, 그동안 다른 프로젝트를 보거나 고칠 수 있다.
  *  끝났을 때 아무 프로젝트도 열려 있지 않으면 바로 열고, 무언가 작업 중이면 화면을 빼앗지 않고 알림의 「열기」로 둔다. */
 export async function importFile(path: string) {
-	if (!(await canAddDeck())) return;
 	const st = useDeck.getState();
 	const name = path.split(/[\\/]/).pop()!.replace(/\.pptx$/i, "");
 	const id = "imp" + Date.now().toString(36);
@@ -149,14 +146,12 @@ export async function openAny(path: string) {
 	try {
 		// 묶음 파일 (sync.rs) : 팀원이 보낸 덱을 처음 받는다. 승인 기록을 검증한 뒤 연다
 		if (/\.deckob$/i.test(path)) {
-			if (!(await canAddDeck())) return;
 			const name = path.split(/[\\/]/).pop()!.replace(/\.deckob$/i, "");
 			const dir = await api.syncOpen(path, await freeDir(name));
 			fileInto(into, dir);
 			return await st.openProject(dir);
 		}
 		if (/\.decko$/i.test(asNew(path))) {
-			if (!(await canAddDeck())) return;
 			const name = asNew(path).split(/[\\/]/).pop()!.replace(/\.decko$/i, "");
 			const dir = await api.unpack(path, await freeDir(name));
 			fileInto(into, dir);
@@ -228,7 +223,6 @@ export function parseDeckoHtml(raw: string): { title: string; size: { w: number;
 
 /** 쪽 문서를 그대로 새 덱의 슬라이드 파일로 — 노트 · 전환 · 제목도 옮긴다 */
 async function importDeckoHtml(path: string, own: NonNullable<ReturnType<typeof parseDeckoHtml>>) {
-	if (!(await canAddDeck())) return;
 	const st = useDeck.getState();
 	const s = useSettings.getState().s;
 	const into = homeFolder.id;

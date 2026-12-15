@@ -1,0 +1,27 @@
+# Decko 클라우드 동기화 서버 — 아직 배포하지 않았다. 자원 만들기 · 배포 순서는 ../docs/cloud.md 에 있다.
+# database_id · bucket 은 자원을 만든 뒤 채운다(승인 없이 유료 자원을 만들지 않는다).
+name = "decko-cloud"
+main = "src/index.ts"
+compatibility_date = "2026-11-01"
+
+[[d1_databases]]
+binding = "DB"
+database_name = "decko-cloud"
+database_id = "REPLACE_WITH_D1_ID"
+migrations_dir = "migrations"
+
+[[r2_buckets]]
+binding = "FILES"
+bucket_name = "decko-cloud-files"
+
+[triggers]
+# 매일 03:00 UTC : 다음 결제 때 내릴 요금제 반영 · 만료 30일 지난 데이터 지우기
+crons = ["0 3 * * *"]
+
+[vars]
+PUBLIC_URL = "https://cloud.decko.party"
+PADDLE_ENV = "sandbox"          # 운영은 "production"
+GOOGLE_CLIENT_ID = "REPLACE_WITH_GOOGLE_CLIENT_ID"
+# 아래 값은 비밀이라 wrangler secret put 으로 넣는다 (코드 · 저장소에 두지 않는다)
+#   GOOGLE_CLIENT_SECRET · PADDLE_API_KEY · PADDLE_WEBHOOK_SECRET
+#   PADDLE_PRICE_BASIC · PADDLE_PRICE_PLUS · PADDLE_PRICE_PRO   (Paddle 가격 id: pri_...)
