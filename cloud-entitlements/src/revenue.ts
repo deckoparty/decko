@@ -96,7 +96,7 @@ async function api(cfg: Source, suffix: string) {
 	}
 }
 
-function currentOffer(raw: RecordRow, cfg: Source, order: Binding, signal: Signal) {
+function catalogOffer(raw: RecordRow, cfg: Source, signal: Signal) {
 	if (raw.id !== signal.txn || raw.currency_code !== "KRW" || raw.collection_mode !== "automatic" ||
 		raw.discount_id !== null || !Array.isArray(raw.items) || raw.items.length !== 1) return null;
 	const item = row(raw.items[0]), price = row(item.price), cycle = row(price.billing_cycle);
@@ -104,6 +104,12 @@ function currentOffer(raw: RecordRow, cfg: Source, order: Binding, signal: Signa
 	if (!offer || item.quantity !== 1 || price.product_id !== cfg.sku.id || cycle.interval !== "month" || cycle.frequency !== 1 ||
 		price.tax_mode !== "internal" || row(price.unit_price).currency_code !== "KRW" ||
 		amount(row(price.unit_price).amount) !== offer.amount) return null;
+	return offer;
+}
+
+function currentOffer(raw: RecordRow, cfg: Source, order: Binding, signal: Signal) {
+	const offer = catalogOffer(raw, cfg, signal);
+	if (!offer) return null;
 	if (order.txn === signal.txn) {
 		const proof = row(raw.custom_data);
 		if (raw.origin !== "api" || proof.product !== "decko_ppt" || proof.orderId !== order.id || order.price !== offer.sku ||
@@ -113,11 +119,25 @@ function currentOffer(raw: RecordRow, cfg: Source, order: Binding, signal: Signa
 	return offer;
 }
 
+// The card-update flow can also return an actual past-due renewal; only
+// Paddle's exact, completed zero-value maintenance transaction is a no-op.
+function verifiedZeroMethodChange(raw: RecordRow, cfg: Source, order: Binding, signal: Signal) {
+	if (signal.kind !== "paid" || raw.origin !== "subscription_payment_method_change" ||
+		raw.status !== "completed" || order.txn === signal.txn || !order.sub ||
+		signal.sub !== order.sub || raw.subscription_id !== order.sub || !catalogOffer(raw, cfg, signal) ||
+		!Array.isArray(raw.payments) || raw.payments.length !== 0) return false;
+	const totals = row(row(raw.details).totals);
+	return totals.currency_code === "KRW" &&
+		["subtotal", "tax", "discount", "total", "grand_total", "credit", "balance"].every(field => totals[field] === "0") &&
+		["grand_total_tax", "credit_to_balance"].every(field => totals[field] === undefined || totals[field] === "0");
+}
+
 // Shared-account webhook traffic is never sufficient proof: fetch only the
 // exact scoped bound transaction and preserve actual provider capture time.
 export async function reconcileRevenue(cfg: Source, signal: Signal, order: Binding): Promise<Entry[] | null> {
 	if (!paddleId(signal.txn, "txn")) return null;
 	const raw = row((await api(cfg, "/transactions/" + signal.txn)).data);
+	if (verifiedZeroMethodChange(raw, cfg, order, signal)) return [];
 	const offer = currentOffer(raw, cfg, order, signal);
 	if (!offer || !Array.isArray(raw.payments)) return null;
 	const captured = raw.payments.map(row).filter(p => p.status === "captured");
@@ -215,12 +235,16 @@ export class RevenueJournal {
 				if (!outcome) continue;
 				this.storage.transactionSync(() => {
 					const linked = this.sql.exec<{ order_id: string }>("SELECT order_id FROM revenue_link_v1 WHERE transaction_id=?", signal.txn).toArray()[0];
-					if (linked && linked.order_id !== order!.id) {
+					if (linked && (linked.order_id !== order!.id || outcome.length === 0)) {
 						this.sql.exec("UPDATE revenue_coverage_v1 SET conflict=1");
 						return;
 					}
-					this.sql.exec("INSERT OR IGNORE INTO revenue_link_v1 VALUES(?,?)", signal.txn, order!.id);
-					for (const entry of outcome) this.record(entry);
+					// A verified card update writes only the signed delivery's dedupe
+					// receipt, never an order association or a cash entry.
+					if (outcome.length > 0) {
+						this.sql.exec("INSERT OR IGNORE INTO revenue_link_v1 VALUES(?,?)", signal.txn, order!.id);
+						for (const entry of outcome) this.record(entry);
+					}
 					this.sql.exec("UPDATE revenue_signals_v1 SET done=1 WHERE event=?", signal.event);
 				});
 			} catch { /* pending is visible as unavailable; never log provider rows */ }
