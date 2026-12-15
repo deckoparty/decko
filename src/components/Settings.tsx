@@ -24,6 +24,7 @@ import { ExtSettings } from "./Extensions";
 import { below, openMenu } from "./ContextMenu";
 import { Cover, coverBox } from "./TplPick";
 import { sameRatio, templateBase } from "../lib/formats";
+import { cloudFeatureEnabled } from "../lib/cloudFeature";
 import { CloudSync } from "./CloudSync";
 import { PartyAccount } from "./PartyAccount";
 import { UsageRows } from "./Usage";
@@ -56,7 +57,9 @@ const homeShort = (p: string) => p.replace(/^[A-Za-z]:[\\/]Users[\\/][^\\/]+/i, 
 
 export default function Settings({ onClose, tab: first = "general" }: { onClose: () => void; tab?: Tab }) {
 	const t = useT();
-	const [tab, setTab] = useState<Tab>(first);
+	const cloudReady = !remote && cloudFeatureEnabled();
+	const [requested, setTab] = useState<Tab>(first);
+	const tab = !cloudReady && (requested === "cloud" || requested === "plan") ? "general" : requested;
 	// 바깥을 누르면 닫는다 — 내보내기 · 릴리즈 팝업과 같게. 2026.11.26 : 설정만 바깥을 눌러도 남아 있다는 요청.
 	// 제목 줄의 설정 단추(누르면 닫혔다 바로 다시 열린다) · 떠 있는 메뉴 · 팝업(본문 밖에 그려진다)은 바깥으로 치지 않는다
 	const ref = useRef<HTMLDivElement>(null);
@@ -71,7 +74,7 @@ export default function Settings({ onClose, tab: first = "general" }: { onClose:
 		return () => removeEventListener("mousedown", k);
 	}, [onClose]);
 	const tabs: Tab[] = ["general", "templates", "agent", "image", "addins", "collab"];
-	if (!remote) tabs.push("cloud", "plan");
+	if (cloudReady) tabs.push("cloud", "plan");
 	tabs.push("update");
 	const names: Record<Tab, Key> = { cloud: "cloudTab", general: "general", templates: "templates", agent: "agent", image: "image", addins: "addins", collab: "collab", plan: "planTab", update: "update" };
 	return (
@@ -91,8 +94,8 @@ export default function Settings({ onClose, tab: first = "general" }: { onClose:
 				{tab === "image" && <Images />}
 				{tab === "addins" && <ExtSettings />}
 				{tab === "collab" && <Collab />}
-				{tab === "cloud" && !remote && <CloudSync onPlan={() => setTab("plan")} onAccount={() => setTab("general")} />}
-				{tab === "plan" && !remote && <PlanPane onAccount={() => setTab("general")} onCloud={() => setTab("cloud")} />}
+				{tab === "cloud" && cloudReady && <CloudSync onPlan={() => setTab("plan")} onAccount={() => setTab("general")} />}
+				{tab === "plan" && cloudReady && <PlanPane onAccount={() => setTab("general")} onCloud={() => setTab("cloud")} />}
 				{tab === "update" && <Update />}
 			</div>
 		</div>
@@ -106,7 +109,7 @@ function General() {
 	const home = useDeck((x) => !x.deck) && isMain && !remote;
 	return (
 		<>
-			{isMain && !remote && <Row k="Decko Party"><PartyAccount /></Row>}
+			{isMain && !remote && cloudFeatureEnabled() && <Row k="Decko Party"><PartyAccount /></Row>}
 			<Row k={t("language")}><Seg value={s.lang} options={[{ v: "ko", label: "한국어" }, { v: "en", label: "English" }]} onChange={(lang) => set((x) => ({ ...x, lang }))} /></Row>
 			<Row k={t("theme")}><Seg value={s.theme} options={[{ v: "system", label: t("themeSystem") }, { v: "dark", label: t("themeDark") }, { v: "light", label: t("themeLight") }]} onChange={(theme) => set((x) => ({ ...x, theme }))} /></Row>
 			<Row k={t("libraryDir")}>

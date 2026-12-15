@@ -35,6 +35,9 @@ fn main_only(window: &WebviewWindow) -> flow::Result<()> {
 	if window.label() != "main" {
 		return Err("denied");
 	}
+	if !crate::cloud::configured() {
+		return Err("unavailable");
+	}
 	Ok(())
 }
 

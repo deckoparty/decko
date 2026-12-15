@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { api, type CloudDeck, type CloudLibrary, type CloudStatus } from "../lib/api";
+import { cloudFeatureEnabled } from "../lib/cloudFeature";
 import { freeDir } from "../lib/flows";
 import { useSettings } from "../lib/settings";
 import { useDeck } from "../lib/store";
@@ -153,7 +154,7 @@ export function useCloudSync(dir: string | null) {
 	const running = useRef(false);
 	const lastNotice = useRef("");
 	useEffect(() => {
-		if (!dir) return;
+		if (!cloudFeatureEnabled() || !dir) return;
 		let live = true;
 		const tick = async () => {
 			const eligible = () => {

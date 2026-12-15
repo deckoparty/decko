@@ -9,6 +9,8 @@ import { useDeck } from "../lib/store";
 import Settings from "./Settings";
 
 vi.mock("../lib/samples", async (orig) => ({ ...await orig<typeof import("../lib/samples")>(), SAMPLES: [] }));
+// Only this test fixture explicitly simulates an enabled distribution.
+vi.mock("../lib/cloudFeature", () => ({ cloudFeatureEnabled: () => true }));
 vi.mock("../lib/transport", async (orig) => ({ ...await orig<typeof import("../lib/transport")>(), remote: false }));
 
 const initial = useSettings.getState().s;

@@ -92,3 +92,21 @@ describe("로컬 덱 개수 제한 없음", () => {
 		}
 	});
 });
+
+it.each(["general", "cloud", "plan"] as const)("출시 플래그가 없으면 %s 진입에서 로그인·클라우드·요금제를 숨긴다", async tab => {
+	const status = vi.spyOn(api, "partyStatus").mockResolvedValue({ account: null, persistent: false });
+	const cloud = vi.spyOn(api, "cloudStatus").mockResolvedValue({ configured: false, link: null });
+	const billing = vi.spyOn(api, "cloudPlan").mockRejectedValue("unavailable");
+	const host = document.createElement("div");
+	const root = createRoot(host);
+	try {
+		await act(async () => root.render(<Settings tab={tab} onClose={() => {}} />));
+		expect(host.querySelector(".pane h3")?.textContent).toBe("일반");
+		expect(host.textContent).not.toMatch(/Decko Party|클라우드|요금제|로그인/);
+		expect(status).not.toHaveBeenCalled();
+		expect(cloud).not.toHaveBeenCalled();
+		expect(billing).not.toHaveBeenCalled();
+	} finally {
+		act(() => root.unmount());
+	}
+});

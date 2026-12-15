@@ -8,6 +8,8 @@ import { useDeck } from "../lib/store";
 import { CloudSync, useCloudSync } from "./CloudSync";
 
 vi.mock("../lib/samples", async (original) => ({ ...await original<typeof import("../lib/samples")>(), SAMPLES: [] }));
+const enabled = vi.hoisted(() => ({ value: true }));
+vi.mock("../lib/cloudFeature", () => ({ cloudFeatureEnabled: () => enabled.value }));
 const initial = useSettings.getState().s;
 const initialDeck = useDeck.getState();
 const linked: CloudLink = { scope: "user-a", deckId: "slide1", revision: 2 };
@@ -19,6 +21,7 @@ let host: HTMLDivElement;
 let root: Root;
 const openAccount = vi.fn();
 beforeEach(() => {
+	enabled.value = true;
 	vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
 	useSettings.setState({ s: { ...initial, lang: "ko", library: "/tmp/library", plan: { pro: true, until: Date.now() + 100000 } } });
 	useDeck.setState({ dir: "/tmp/personal" });
@@ -119,4 +122,16 @@ it("자동 실행은 연결된 덱만 처리하고 오프라인 이후 다시 �
 	vi.stubGlobal("navigator", { onLine: true });
 	await act(async () => window.dispatchEvent(new Event("online")));
 	expect(api.cloudRun).toHaveBeenCalledExactlyOnceWith("/tmp/personal", null);
+});
+
+it("출시 플래그가 없으면 저장판 변화·시간·온라인 복귀에도 동기화를 시작하지 않는다", async () => {
+	enabled.value = false;
+	vi.useFakeTimers();
+	vi.stubGlobal("navigator", { onLine: true });
+	vi.mocked(api.cloudStatus).mockResolvedValue({ configured: true, link: linked });
+	await act(async () => root.render(<Auto />));
+	await vi.advanceTimersByTimeAsync(240001);
+	await act(async () => window.dispatchEvent(new Event("online")));
+	expect(api.cloudStatus).not.toHaveBeenCalled();
+	expect(api.cloudRun).not.toHaveBeenCalled();
 });

@@ -13,6 +13,8 @@ use model::Result;
 use std::path::{Path, PathBuf};
 use tauri::{Manager, State, WebviewWindow};
 
+pub(crate) fn configured() -> bool { Api::configured() }
+
 fn storage(window: &WebviewWindow) -> Result<PathBuf> {
 	if !windows::is_app(window.label()) {
 		return Err("denied");

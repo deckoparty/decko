@@ -348,3 +348,13 @@ fn native_browser_only_opens_exact_checkout_and_portal_forms() {
 		assert!(!approved_handoff(&bad, true) && !approved_handoff(&bad, false));
 	}
 }
+
+#[test]
+fn only_pinned_https_deployment_build_origin_enables_cloud() {
+	use super::http::valid_build_origin;
+	assert!(valid_build_origin(Some("https://sync.decko.party")));
+	for value in [None, Some(""), Some("https://sync.decko.party/"), Some("http://sync.decko.party"),
+		Some("http://127.0.0.1:8787"), Some("https://sync.decko.party.invalid"), Some("true")] {
+		assert!(!valid_build_origin(value));
+	}
+}

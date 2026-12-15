@@ -6,6 +6,10 @@ use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use std::{collections::BTreeSet, time::Duration};
 const ORIGIN: &str = "https://sync.decko.party";
 
+pub(super) fn valid_build_origin(value: Option<&str>) -> bool {
+	value == Some(ORIGIN)
+}
+
 #[derive(Deserialize, Serialize, Copy, Clone, Debug, PartialEq, Eq)]
 pub enum Tier {
 	#[serde(rename = "10gb")]
@@ -110,7 +114,7 @@ async fn json<T: DeserializeOwned>(req: RequestBuilder) -> Result<T> {
 
 impl Api {
 	pub fn configured() -> bool {
-		option_env!("DECKO_CLOUD_SYNC_URL") == Some(ORIGIN)
+		valid_build_origin(option_env!("DECKO_CLOUD_SYNC_URL"))
 	}
 
 	pub async fn connect(token: String) -> Result<Self> {
