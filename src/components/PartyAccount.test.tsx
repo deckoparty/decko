@@ -12,6 +12,7 @@ const initial = useSettings.getState().s;
 
 beforeEach(() => {
 	vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+	vi.spyOn(api, "pptUsagePing").mockResolvedValue();
 	useSettings.setState({ s: { ...initial, lang: "ko" } });
 	host = document.createElement("div");
 	root = createRoot(host);

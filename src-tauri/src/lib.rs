@@ -31,6 +31,7 @@ mod p2p;
 mod party;
 mod peers;
 mod project;
+mod ppt_activity;
 mod pptsnap;
 mod runner;
 mod sync;
@@ -88,6 +89,7 @@ pub fn run() {
 		.manage(collab::Collab::default())
 		.manage(runner::Runners::default())
 		.manage(party::Party::default())
+		.manage(ppt_activity::Activity::default())
 		.manage(p2p::P2p::default())
 		.manage(collab::JoinLinks::default())
 		.manage(windows::Windows::default())
@@ -129,6 +131,9 @@ pub fn run() {
 			cloud::cloud_disconnect,
 			cloud::cloud_restore,
 			party::party_status,
+			ppt_activity::ppt_usage_status,
+			ppt_activity::ppt_usage_set,
+			ppt_activity::ppt_usage_ping,
 			party::party_sign_in,
 			party::party_cancel,
 			party::party_sign_out,
@@ -576,10 +581,19 @@ mod acl_tests {
 	#[tauri::command]
 	fn party_status() -> u32 { 1 }
 
+	#[tauri::command]
+	fn ppt_usage_ping() -> u32 { 1 }
+
+	#[tauri::command]
+	fn ppt_usage_set() -> u32 { 1 }
+
+	#[tauri::command]
+	fn ppt_usage_status() -> u32 { 1 }
+
 	#[test]
 	fn only_local_app_windows_call_app_and_cloud_commands() {
 		let app = mock_builder()
-			.invoke_handler(tauri::generate_handler![runner_list, cloud_plan, cloud_billing, party_status])
+			.invoke_handler(tauri::generate_handler![runner_list, cloud_plan, cloud_billing, party_status, ppt_usage_ping, ppt_usage_set, ppt_usage_status])
 			.build(tauri::generate_context!(test = true))
 			.unwrap();
 		let main = tauri::WebviewWindowBuilder::new(&app, "main", Default::default()).build().unwrap();
@@ -587,7 +601,7 @@ mod acl_tests {
 		let join = tauri::WebviewWindowBuilder::new(&app, "join-x", Default::default()).build().unwrap();
 		let audience = tauri::WebviewWindowBuilder::new(&app, "audience", Default::default()).build().unwrap();
 		let local = if cfg!(windows) { "http://tauri.localhost/" } else { "tauri://localhost/" };
-		for cmd in ["runner_list", "cloud_plan", "cloud_billing", "party_status"] {
+		for cmd in ["runner_list", "cloud_plan", "cloud_billing", "party_status", "ppt_usage_ping", "ppt_usage_set", "ppt_usage_status"] {
 			assert!(get_ipc_response(&main, call(cmd, local)).is_ok(), "{cmd} main");
 			assert!(get_ipc_response(&deck, call(cmd, local)).is_ok(), "{cmd} deck");
 			assert!(get_ipc_response(&join, call(cmd, local)).is_err(), "{cmd} join");

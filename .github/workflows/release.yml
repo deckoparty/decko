@@ -31,6 +31,10 @@ on:
 permissions:
   contents: read
 
+# Ship the implementation disabled; enabling collection needs a separate review.
+env:
+  DECKO_PPT_USAGE_V1: "0"
+
 jobs:
   cloud-sync-check:
     runs-on: ubuntu-latest

@@ -10,7 +10,7 @@ test("private staging template has no live grants, credentials, domains or billi
   assert.equal(config.preview_urls, false);
   assert.equal(config.observability.enabled, false);
   for (const key of ["route", "routes", "account_id", "assets", "env"]) assert(!Object.hasOwn(config, key));
-  assert.deepEqual(config.vars, { SYNC_ENABLED: "false", BILLING_ENABLED: "false", PPT_BILLING_ENV: "sandbox" });
+  assert.deepEqual(config.vars, { SYNC_ENABLED: "false", BILLING_ENABLED: "false", PPT_USAGE_ENABLED: "false", PPT_BILLING_ENV: "sandbox" });
   assert.deepEqual(config.d1_databases, [{
     binding: "DB", database_name: "decko-ppt-sync-staging",
     database_id: "REPLACE_WITH_PRIVATE_STAGING_D1_ID", migrations_dir: "migrations",

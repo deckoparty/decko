@@ -7,6 +7,7 @@ import Home from "./components/Home";
 import Onboarding from "./components/Onboarding";
 import { useFirstTour } from "./components/Tour";
 import { PrintHost } from "./components/Print";
+import { usePptUsage } from "./components/PptUsage";
 import Settings, { type SettingsTab } from "./components/Settings";
 import TitleBar from "./components/TitleBar";
 import AskBox from "./components/AskBox";
@@ -58,6 +59,7 @@ export default function App() {
 	// 2026.12.02 : 덱 창이 여럿이다 (windows.ts) — 앱 전체에 하나뿐인 일(업데이트 · CLI 통로 · 협업 서버 · 초대 링크 · 내 Claude)은 main 창만 맡는다
 	const host = loaded && !remote && isMain;
 	useAutoUpdate(loaded && isMain);
+	usePptUsage(loaded && !remote);
 	// 처음 설정 (Onboarding.tsx · 2026.12.04). 처음 설치 뒤 처음 화면에서 한 번. 덱 창 · 협업 브라우저에는 띄우지 않는다.
 	// 「설정 › 일반 › 다시 보기」로 켜면 설정 창을 닫고 그 자리에 뜬다
 	const onboard = host && !onboarded && !open;
@@ -113,7 +115,7 @@ export default function App() {
 			<TitleBar />
 			{/* 제목 줄 밖에서 오류를 받는다 — 제목 줄이 남아야 창을 닫거나 옮길 수 있다 */}
 			<Crash>
-				{open ? <Workspace /> : remote ? <RemoteWaiting /> : <Home onSettings={(tab) => { setSettingsTab(tab ?? "general"); setSettings(true); }} />}
+				{open ? <Workspace /> : remote ? <RemoteWaiting /> : <Home showUsageChoice={host && !onboard && !settings} onSettings={(tab) => { setSettingsTab(tab ?? "general"); setSettings(true); }} />}
 				{settings && <Settings tab={settingsTab} onClose={() => setSettings(false)} />}
 				{onboard && <Onboarding />}
 				{open && <PrintHost />}

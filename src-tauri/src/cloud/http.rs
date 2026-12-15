@@ -10,6 +10,24 @@ pub(super) fn valid_build_origin(value: Option<&str>) -> bool {
 	value == Some(ORIGIN)
 }
 
+// A separate, bounded request with no cloud-session/entitlement lookup,
+// cookie jar, caller-supplied URL, account pin, or reusable telemetry ID.
+pub(crate) async fn send_usage(token: String, platform: &str, version: &str) -> Result<()> {
+	if !Api::configured() { return Err("unavailable"); }
+	let client = Client::builder()
+		.https_only(true)
+		.redirect(reqwest::redirect::Policy::none())
+		.connect_timeout(Duration::from_secs(3))
+		.timeout(Duration::from_secs(5))
+		.build()
+		.map_err(|_| "offline")?;
+	let reply = client.post(format!("{ORIGIN}/v1/analytics/visit"))
+		.bearer_auth(token)
+		.json(&serde_json::json!({ "platform": platform, "version": version }))
+		.send().await.map_err(|_| "offline")?;
+	if reply.status() == reqwest::StatusCode::NO_CONTENT { Ok(()) } else { Err("unavailable") }
+}
+
 #[derive(Deserialize, Serialize, Copy, Clone, Debug, PartialEq, Eq)]
 pub enum Tier {
 	#[serde(rename = "10gb")]

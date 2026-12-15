@@ -5,7 +5,7 @@
   "workers_dev": false,
   "preview_urls": false,
   "observability": { "enabled": false },
-  "vars": { "SYNC_ENABLED": "false", "BILLING_ENABLED": "false", "PPT_BILLING_ENV": "sandbox" },
+  "vars": { "SYNC_ENABLED": "false", "BILLING_ENABLED": "false", "PPT_USAGE_ENABLED": "false", "PPT_BILLING_ENV": "sandbox" },
   "d1_databases": [
     { "binding": "DB", "database_name": "decko-ppt-sync-staging", "database_id": "REPLACE_WITH_PRIVATE_STAGING_D1_ID", "migrations_dir": "migrations" }
   ],
