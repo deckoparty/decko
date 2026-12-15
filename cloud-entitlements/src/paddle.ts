@@ -1,5 +1,6 @@
 import { paddleId, type Price, type Provider } from "./catalog";
 import { hexId, maxTerm, product, subject } from "./receipts";
+import { relevantRevenue, revenueSignal, type Signal } from "./revenue";
 
 export const checkoutPage = "https://decko.party/checkout/";
 export const checkoutUrl = (txn: string) => checkoutPage + "?_ptxn=" + txn;
@@ -66,7 +67,7 @@ export async function createCheckout(cfg: Provider, price: Price, order: string)
 	return txn.id;
 }
 
-export type Event = { id: string; transaction: string; subscription: string; adverse: boolean };
+export type Event = { id: string; transaction: string; subscription: string; adverse: boolean; revenue?: Signal; revenueRelevant?: boolean };
 
 // Paddle의 수신 키 문자열 그대로, 원본 바이트와 5초 허용 오차로 검증한다. 키 회전 시 h1은 여러 개일 수 있다.
 export async function webhook(req: Request, cfg: Provider): Promise<Event | number> {
@@ -107,7 +108,7 @@ export async function webhook(req: Request, cfg: Provider): Promise<Event | numb
 	const s = type.startsWith("subscription.") ? data.id : data.subscription_id;
 	if (!paddleId(t, "txn") && !paddleId(s, "sub")) return 400;
 	return { id, transaction: paddleId(t, "txn") ? t : "", subscription: paddleId(s, "sub") ? s : "",
-		adverse: /adjustment\.|\.(canceled|paused|past_due|payment_failed)$/.test(type) };
+		adverse: /adjustment\.|\.(canceled|paused|past_due|payment_failed)$/.test(type), revenue: revenueSignal(message), revenueRelevant: relevantRevenue(message) };
 }
 
 export type Order = {
