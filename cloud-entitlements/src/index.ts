@@ -4,8 +4,9 @@ import { endpoint, hexId, product, receive, subject, type Verified } from "./rec
 import { catalog, provider, type Config } from "./catalog";
 import { webhook, type Event } from "./paddle";
 import { Orders, type Proof } from "./orders";
+import { RevenueJournal, revenueConfig, revenueEndpoint, type RevenueEnv, type Signal } from "./revenue";
 
-interface Env extends Config {
+interface Env extends Config, RevenueEnv {
 	PPT_SUBSCRIPTIONS: DurableObjectNamespace<PptSubscriptions>;
 }
 
@@ -19,6 +20,7 @@ export default {
 	fetch: () => response(404),
 	async scheduled(_event: ScheduledController, env: Env) {
 		if (provider(env)) await settings(env)?.ledger.sweep();
+		if (revenueConfig(env)) await settings(env)?.ledger.sweepRevenue();
 	},
 };
 
@@ -91,6 +93,12 @@ export class PptBilling extends WorkerEntrypoint<Env> {
 				if (typeof event === "number") return response(event);
 				// 먼저 내구성 있게 접수한다. 백그라운드 대조가 실패해도 예약 실행이 재시도한다.
 				if (await cfg.ledger.queue(event)) this.ctx.waitUntil(cfg.ledger.sweep());
+				if (revenueConfig(this.env)) {
+					if (event.revenue && await cfg.ledger.queueRevenue(event.revenue))
+						this.ctx.waitUntil(cfg.ledger.sweepRevenue());
+					else if (!event.revenue && event.revenueRelevant)
+						await cfg.ledger.invalidateRevenue(event.transaction, event.subscription);
+				}
 				return response(200);
 			}
 			const data = await readObject(request);
@@ -121,12 +129,26 @@ export class BillingGateway extends WorkerEntrypoint<Env> {
 	}
 }
 
+// No public routes, subjects, transaction identifiers or requested periods.
+export class PptRevenueReader extends WorkerEntrypoint<Env> {
+	async fetch(request: Request) {
+		if (request.method !== "GET" || request.url !== revenueEndpoint || request.body ||
+			["authorization", "cookie", "origin"].some(header => request.headers.has(header))) return response(404);
+		try {
+			if (!revenueConfig(this.env)) return response(503);
+			const result = await settings(this.env)?.ledger.readRevenue();
+			return result ? response(200, result) : response(503);
+		} catch { return response(503); }
+	}
+}
+
 type Binding = { owner: string | null; sku: string; revision: number; ends: number };
 
 // 계정·구독·이벤트를 분할하면 한 영수증이 두 계정에 등록될 수 있어 한 SQLite 트랜잭션에서 처리한다.
 export class PptSubscriptions extends DurableObject<Env> {
 	private sql = this.ctx.storage.sql;
 	private orders = new Orders(this.ctx.storage, this.env);
+	private revenue?: RevenueJournal;
 	constructor(ctx: DurableObjectState, env: Env) {
 		super(ctx, env);
 		this.sql.exec(`
@@ -146,6 +168,23 @@ export class PptSubscriptions extends DurableObject<Env> {
 	verify(proof: Proof) { return this.orders.verify(proof); }
 	queue(event: Event) { return this.orders.queue(event); }
 	sweep() { return this.orders.sweep(); }
+	queueRevenue(signal: Signal) {
+		const config = revenueConfig(this.env);
+		return config ? (this.revenue ??= new RevenueJournal(this.ctx.storage)).enqueue(signal, config) : false;
+	}
+	invalidateRevenue(transaction: string, subscription: string) {
+		const config = revenueConfig(this.env);
+		if (config) (this.revenue ??= new RevenueJournal(this.ctx.storage)).invalidate(transaction, subscription, config);
+	}
+
+	async sweepRevenue() {
+		const config = revenueConfig(this.env);
+		if (config) await (this.revenue ??= new RevenueJournal(this.ctx.storage)).sweep(config);
+	}
+	readRevenue() {
+		const config = revenueConfig(this.env);
+		return config ? (this.revenue ??= new RevenueJournal(this.ctx.storage)).read(config) : null;
+	}
 
 	apply({ sku, event, fingerprint, receipt: r }: Verified) {
 		return this.ctx.storage.transactionSync(() => {
