@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { api, type CloudPlan, type CloudTier } from "../lib/api";
-import { monthly, space, tiers } from "../lib/plan";
+import { monthly, space, syncLimits, syncScope, tiers } from "../lib/plan";
 import { useSettings } from "../lib/settings";
 import { isMain } from "../lib/windows";
 
@@ -126,8 +126,12 @@ export function PlanPane({ onAccount, onCloud }: { onAccount: () => void; onClou
 				? ko ? "이전 버전을 포함한 저장 용량을 초과했습니다. 사본은 내려받을 수 있습니다." : "Storage exceeded, including older versions. You can still download copies."
 				: ko ? "현재 읽기 전용입니다." : "Currently read only."}</p>}
 		</div>}
+		{info && <div className="cloud-caption">
+			{syncLimits(ko)}<br />
+			{syncScope(ko)}
+		</div>}
 		{info && !current && !info.billing.manageEnabled && <>
-			<p className="cloud-caption">{ko ? "선택한 덱을 다른 기기에서 이어서 편집하세요. 이전 버전도 저장 공간을 사용합니다." : "Continue selected decks across devices. Previous versions also use storage."}</p>
+			<p className="note">{ko ? "이전 클라우드 버전도 저장 공간을 사용합니다." : "Previous cloud versions also use storage."}</p>
 			<div className="cloud-tiers" role="group" aria-label={ko ? "월간 저장 공간" : "Monthly storage"}>
 				{tiers.map((p) => <button key={p.id} disabled={!subscribe || !canChoose(p.id)} aria-pressed={selection === p.id}
 					onClick={() => setTier(p.id)}>

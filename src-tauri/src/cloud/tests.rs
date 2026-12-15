@@ -57,6 +57,7 @@ struct Store {
 	blobs: HashMap<String, Vec<u8>>,
 	revisions: Vec<Value>,
 	puts: usize,
+	reject_file_after: Option<usize>,
 	corrupt: bool,
 	reject: bool,
 }
@@ -94,6 +95,9 @@ async fn server(State(store): State<Backing>, headers: HeaderMap, method: Method
 		}
 		(Method::PUT, ["blobs", hash]) => {
 			assert_eq!(digest(&body), *hash);
+			if db.reject_file_after == Some(db.puts) {
+				return (StatusCode::PAYLOAD_TOO_LARGE, Json(json!({"error":"file_too_large"}))).into_response();
+			}
 			db.puts += 1;
 			db.blobs.insert((*hash).into(), body.to_vec());
 			return StatusCode::CREATED.into_response();
@@ -357,4 +361,58 @@ fn only_pinned_https_deployment_build_origin_enables_cloud() {
 		Some("http://127.0.0.1:8787"), Some("https://sync.decko.party.invalid"), Some("true")] {
 		assert!(!valid_build_origin(value));
 	}
+}
+
+#[tokio::test]
+async fn oversized_asset_transfers_no_files_and_preserves_local_source_and_prior_revision() {
+	let (url, store) = fake().await;
+	let api = Api::fixture(url, "valid".into()).await.unwrap();
+	let root = Scratch::new();
+	let (deck, state) = (root.0.join("A"), root.0.join("metadata"));
+	create(&deck);
+	let asset = deck.join("assets/large.mp4");
+	let make_large = || fs::File::create(&asset).unwrap().set_len(MAX_FILE as u64 + 1).unwrap();
+	make_large();
+	commit(&deck);
+	let head = local::checkout(&deck).unwrap().head;
+	assert_eq!(client::sync(&api, &state, &deck, Some(&api.scope())).await.unwrap_err(), "local_file_limit");
+	assert_eq!(local::checkout(&deck).unwrap().head, head);
+	assert_eq!(fs::metadata(&asset).unwrap().len(), MAX_FILE as u64 + 1);
+	assert_eq!(fs::read(deck.join("source/original.pptx")).unwrap(), b"local only");
+	assert!(client::linked(&state, &deck).unwrap().is_none());
+	{
+		let db = store.lock().unwrap();
+		assert_eq!(db.puts, 0);
+		assert!(db.revisions.is_empty());
+	}
+	fs::write(&asset, b"smaller").unwrap();
+	commit(&deck);
+	client::sync(&api, &state, &deck, Some(&api.scope())).await.unwrap();
+	let puts = store.lock().unwrap().puts;
+	make_large();
+	commit(&deck);
+	let changed_head = local::checkout(&deck).unwrap().head;
+	assert_eq!(client::sync(&api, &state, &deck, None).await.unwrap_err(), "local_file_limit");
+	assert_eq!(local::checkout(&deck).unwrap().head, changed_head);
+	assert_eq!(client::linked(&state, &deck).unwrap().unwrap().revision, 1);
+	let db = store.lock().unwrap();
+	assert_eq!(db.puts, puts);
+	assert_eq!(db.revisions.len(), 1);
+}
+
+#[tokio::test]
+async fn a_server_file_limit_can_follow_staging_but_never_publishes_or_replaces_local_source() {
+	let (url, store) = fake().await;
+	let api = Api::fixture(url, "valid".into()).await.unwrap();
+	let root = Scratch::new();
+	let (deck, state) = (root.0.join("A"), root.0.join("metadata"));
+	create(&deck);
+	let head = local::checkout(&deck).unwrap().head;
+	store.lock().unwrap().reject_file_after = Some(1);
+	assert_eq!(client::sync(&api, &state, &deck, Some(&api.scope())).await.unwrap_err(), "file_limit");
+	assert_eq!(local::checkout(&deck).unwrap().head, head);
+	assert_eq!(client::linked(&state, &deck).unwrap().unwrap().revision, 0);
+	let db = store.lock().unwrap();
+	assert_eq!(db.puts, 1);
+	assert!(db.revisions.is_empty());
 }

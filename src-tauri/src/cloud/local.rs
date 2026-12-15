@@ -74,8 +74,11 @@ fn inspect(root: &Path, head: &str) -> Result<BTreeMap<String, (String, usize)>>
 		}
 		let oid = fields.next().ok_or(INVALID)?.to_string();
 		let size = fields.next().ok_or(INVALID)?.parse::<usize>().map_err(|_| INVALID)?;
-		if size > MAX_FILE || path == "deck.json" && size > MAX_BODY {
-			return Err("too_large");
+		if size > MAX_FILE {
+			return Err("local_file_limit");
+		}
+		if path == "deck.json" && size > MAX_BODY {
+			return Err("local_index_limit");
 		}
 		objects.insert(path.to_owned(), (oid, size));
 	}

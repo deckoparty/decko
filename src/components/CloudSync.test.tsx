@@ -135,3 +135,22 @@ it("출시 플래그가 없으면 저장판 변화·시간·온라인 복귀에�
 	expect(api.cloudStatus).not.toHaveBeenCalled();
 	expect(api.cloudRun).not.toHaveBeenCalled();
 });
+
+it("옵트인 전에 총량과 파일당 제한, 이 기기에 남는 자료를 설명한다", async () => {
+	await show();
+	expect(button("이 덱 동기화 켜기")).toBeDefined();
+	expect(host.textContent).toContain("계정 전체 저장량");
+	expect(host.textContent).toContain("파일 하나는 16 MiB");
+	expect(host.textContent).toContain("원본 PPTX, Git 기록, 대화는 동기화하지 않습니다.");
+});
+it.each([
+	["local_file_limit", "파일은 전송되지 않았고"],
+	["file_limit", "일부 파일은 먼저 전송됐을 수 있지만"],
+])("파일 제한 원인 %s에 따라 실제 전송 여부를 구분한다", async (error, hint) => {
+	vi.mocked(api.cloudRun).mockRejectedValue(error);
+	await show();
+	await click("이 덱 동기화 켜기");
+	expect(host.textContent).toContain(hint);
+	expect(host.textContent).toContain("이 기기의 덱");
+	expect(host.textContent).not.toContain("동기화됨");
+});

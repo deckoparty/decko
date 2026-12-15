@@ -4,7 +4,7 @@ import { cloudFeatureEnabled } from "../lib/cloudFeature";
 import { freeDir } from "../lib/flows";
 import { useSettings } from "../lib/settings";
 import { useDeck } from "../lib/store";
-import { space } from "../lib/plan";
+import { space, syncLimits, syncScope } from "../lib/plan";
 import { isMain } from "../lib/windows";
 
 const messages: Record<string, [string, string]> = {
@@ -18,7 +18,18 @@ const messages: Record<string, [string, string]> = {
 	conflict: ["변경이 겹쳐 두 버전을 모두 보존했습니다. 아래에서 클라우드 사본을 열어 비교하세요.", "Both versions were kept. Open the cloud copy below to compare."],
 	quota: ["이전 버전을 포함한 저장 용량이 부족합니다. 요금제에서 사용량을 확인하세요.", "Cloud storage is full, including older versions. Check Plan for usage."],
 	history_quota: ["이전 버전을 포함한 보관 한도에 도달했습니다. 이 기기의 파일을 지워도 공간이 늘어나지 않습니다.", "The version history limit has been reached. Deleting local files won’t free server space."],
-	file_limit: ["파일 하나가 16 MiB를 초과했습니다.", "One file is larger than 16 MiB."],
+	local_file_limit: [
+		"파일 하나가 16 MiB를 초과해 동기화를 시작하지 않았습니다. 파일은 전송되지 않았고 이 기기의 덱도 그대로입니다.",
+		"A file exceeds 16 MiB. No files were sent, and the deck on this device is unchanged.",
+	],
+	local_index_limit: [
+		"덱 설정 파일이 1 MiB를 초과했습니다. 파일은 전송되지 않았고 이 기기의 덱도 그대로입니다.",
+		"The deck settings file exceeds 1 MiB. No files were sent, and the deck on this device is unchanged.",
+	],
+	file_limit: [
+		"서버의 파일 크기 제한에 걸려 새 클라우드 버전을 만들지 못했습니다. 일부 파일은 먼저 전송됐을 수 있지만 이 기기의 덱은 그대로입니다.",
+		"The server file limit blocked a new cloud version. Some files may already have been sent, but the deck on this device is unchanged.",
+	],
 	deck_limit: ["이 덱의 크기가 덱당 한도인 1 GB를 초과했습니다.", "The deck exceeds the 1 GB per-deck limit."],
 	manifest_limit: ["덱 목록은 파일 2,048개, 목록 크기 1 MiB까지 지원합니다.", "The file manifest is limited to 2,048 entries and 1 MiB."],
 	subscription: ["구독이 비활성 상태입니다. 사본은 내려받을 수 있습니다.", "Subscription inactive. You can still download copies."],
@@ -103,7 +114,7 @@ export function CloudSync({ onAccount, onPlan }: { onAccount: () => void; onPlan
 	});
 	const mismatch = !!link && !!lib && lib.scope !== link.scope;
 	const success = synced && !busy && !problem && !mismatch;
-	const subtitle = !link ? (ko ? "슬라이드와 미디어를 동기화합니다. 원본 PPTX·기록·대화는 제외됩니다." : "Slides and media sync. Original PPTX, history and chats stay local.")
+	const subtitle = !link ? (ko ? "슬라이드와 미디어를 동기화합니다." : "Sync slides and media.")
 		: !link.revision ? (ko ? "첫 전송 대기" : "Waiting for first upload")
 		: (success ? ko ? "동기화됨" : "Synced" : ko ? "연결됨" : "Linked") + " · v" + link.revision;
 	return <section className="cloud" aria-busy={busy}>
@@ -119,6 +130,10 @@ export function CloudSync({ onAccount, onPlan }: { onAccount: () => void; onPlan
 			<div className="cloud-item">
 				<b>{title || (ko ? "현재 덱" : "Current deck")}</b>
 				<span role="status" className={success ? "note ok" : "note"}>{subtitle}</span>
+				{!link && <>
+					<span className="note">{syncLimits(ko)}</span>
+					<span className="note">{syncScope(ko)}</span>
+				</>}
 			</div>
 			{link && <button className="link" disabled={busy} onClick={() => perform(() => api.cloudDisconnect(dir))}>
 				{ko ? "연결 끊기" : "Disconnect"}</button>}
