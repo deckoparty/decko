@@ -9,9 +9,12 @@ import { useDeck } from "../lib/store";
 import Settings from "./Settings";
 
 vi.mock("../lib/samples", async (orig) => ({ ...await orig<typeof import("../lib/samples")>(), SAMPLES: [] }));
-// Only this test fixture explicitly simulates an enabled distribution.
-vi.mock("../lib/cloudFeature", () => ({ cloudFeatureEnabled: () => true }));
-vi.mock("../lib/transport", async (orig) => ({ ...await orig<typeof import("../lib/transport")>(), remote: false }));
+const flags = vi.hoisted(() => ({ cloudReady: true, remote: false }));
+vi.mock("../lib/cloudFeature", () => ({ cloudFeatureEnabled: () => flags.cloudReady }));
+vi.mock("../lib/transport", async (orig) => ({
+	...await orig<typeof import("../lib/transport")>(),
+	get remote() { return flags.remote; },
+}));
 
 const initial = useSettings.getState().s;
 const originalOpen = useDeck.getState().openProject;
@@ -28,6 +31,8 @@ let host: HTMLDivElement;
 
 beforeEach(() => {
 	vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+	flags.cloudReady = true;
+	flags.remote = false;
 	useSettings.setState({ s: { ...initial, lang: "ko", library: "/library", plan: { pro: true, until: Date.now() + 86400000 } } });
 	vi.spyOn(api, "cloudPlan").mockResolvedValue(free);
 	vi.spyOn(api, "cloudBilling").mockResolvedValue(undefined);
@@ -50,6 +55,44 @@ const button = (name: string) => [...host.querySelectorAll("button")].find((b) =
 const click = (name: string) => act(async () => button(name).click());
 const choice = () => act(async () => host.querySelectorAll<HTMLButtonElement>(".cloud-tiers button")[1].click());
 
+describe("offline Plans menu", () => {
+	it("opens from local Settings and shows only informational monthly prices", async () => {
+		flags.cloudReady = false;
+		await act(async () => root.render(<Settings onClose={() => {}} />));
+		expect(button("클라우드")).toBeUndefined();
+		await click("요금제");
+		expect(button("요금제").getAttribute("aria-current")).toBe("page");
+		expect(host.textContent).toContain("판매 준비 중");
+		expect(host.textContent).toContain("로그인 없이 원하는 만큼");
+		expect([...host.querySelectorAll("ul.cloud-tier-preview li")].map(li => li.textContent)).toEqual([
+			"10 GB월 2,900원", "50 GB월 5,900원", "100 GB월 9,900원",
+		]);
+		expect(host.querySelector(".cloud-plan button, .cloud-plan a")).toBeNull();
+		expect(api.cloudPlan).not.toHaveBeenCalled();
+		expect(api.cloudBilling).not.toHaveBeenCalled();
+	});
+	it("labels a direct preview in English without contacting cloud or checkout", async () => {
+		flags.cloudReady = false;
+		useSettings.setState({ s: { ...initial, lang: "en" } });
+		await render();
+		expect(button("Plans")).toBeDefined();
+		expect(host.textContent).toContain("Coming soon");
+		expect(host.textContent).toContain("10 GB₩2,900 / month");
+		expect(host.querySelector(".cloud-plan button, .cloud-plan a")).toBeNull();
+		expect(api.cloudPlan).not.toHaveBeenCalled();
+		expect(api.cloudBilling).not.toHaveBeenCalled();
+	});
+	it("leaves remote collaboration windows on their existing non-billing tabs", async () => {
+		flags.remote = true;
+		await render();
+		expect(button("요금제")).toBeUndefined();
+		expect(button("클라우드")).toBeUndefined();
+		expect(host.querySelector(".pane h3")?.textContent).toBe("일반");
+		expect(api.cloudPlan).not.toHaveBeenCalled();
+		expect(api.cloudBilling).not.toHaveBeenCalled();
+	});
+});
+
 describe("Decko Cloud monthly subscriptions", () => {
 	it("shows the three monthly choices, ignoring any former local Pro flag", async () => {
 		await render();
@@ -60,6 +103,18 @@ describe("Decko Cloud monthly subscriptions", () => {
 		expect(host.textContent).toContain("파일 하나는 16 MiB");
 		expect(host.textContent).toContain("원본 PPTX, Git 기록, 대화는 동기화하지 않습니다.");
 		expect(host.querySelector(".cloud-caption")?.nextElementSibling?.textContent).toContain("이전 클라우드 버전");
+		expect(api.cloudBilling).not.toHaveBeenCalled();
+	});
+	it.each([
+		["paused", undefined],
+		["full", []],
+	] as const)("does not offer a purchase when the service is %s", async (_, availableTiers) => {
+		vi.mocked(api.cloudPlan).mockResolvedValue({ ...free, billing: {
+			...free.billing, checkoutEnabled: false, availableTiers: availableTiers && [...availableTiers],
+		} });
+		await render();
+		expect(host.querySelector(".cloud-buy")).toBeNull();
+		expect([...host.querySelectorAll<HTMLButtonElement>(".cloud-tiers button")].every(el => el.disabled)).toBe(true);
 		expect(api.cloudBilling).not.toHaveBeenCalled();
 	});
 	it("only offers tiers with verified remaining capacity", async () => {

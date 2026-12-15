@@ -19,8 +19,42 @@ const messages: Record<string, [string, string]> = {
 };
 
 type Pending = { scope: string; tier: CloudTier | null };
-export function PlanPane({ onAccount, onCloud }: { onAccount: () => void; onCloud: () => void }) {
+function LocalDeckPlan({ ko }: { ko: boolean }) {
+	return <div className="cloud-line">
+		<div className="cloud-item">
+			<b>{ko ? "이 기기의 덱" : "Local decks"}</b>
+			<span className="note">{ko ? "로그인 없이 원하는 만큼 만들고 편집할 수 있습니다." : "Create and edit unlimited decks without signing in."}</span>
+		</div>
+		<strong>{ko ? "무료" : "Free"}</strong>
+	</div>;
+}
+
+function PlanPreview({ ko }: { ko: boolean }) {
+	return <section className="cloud cloud-plan">
+		<LocalDeckPlan ko={ko} />
+		<div className="cloud-line">
+			<div className="cloud-item">
+				<b>Decko Cloud</b>
+				<span className="note">{ko ? "기기 간 동기화와 클라우드 저장 공간" : "Sync across devices with cloud storage"}</span>
+			</div>
+			<strong>{ko ? "판매 준비 중" : "Coming soon"}</strong>
+		</div>
+		<ul className="cloud-tiers cloud-tier-preview" aria-label={ko ? "출시 예정 월간 요금" : "Planned monthly prices"}>
+			{tiers.map(({ id, gb, krw }) => <li key={id}><b>{gb} GB</b><span>{monthly(krw, ko)}</span></li>)}
+		</ul>
+		<p className="cloud-caption">{ko ? "위 요금제는 출시 예정이며, 아직 구독을 시작할 수 없습니다." : "These plans are not available to subscribe to yet."}</p>
+	</section>;
+}
+
+type PlanActions = { onAccount: () => void; onCloud: () => void };
+export function PlanPane({ cloudReady, ...actions }: PlanActions & { cloudReady: boolean }) {
 	const ko = useSettings((s) => s.s.lang === "ko");
+	// The public catalog is offline. Do not even mount account/checkout effects
+	// unless this distribution was built with the verified sync origin.
+	return cloudReady ? <AccountPlans {...actions} ko={ko} /> : <PlanPreview ko={ko} />;
+}
+
+function AccountPlans({ onAccount, onCloud, ko }: PlanActions & { ko: boolean }) {
 	const [info, setInfo] = useState<CloudPlan>();
 	const [error, setError] = useState("");
 	const [checking, setChecking] = useState(true);
@@ -98,13 +132,7 @@ export function PlanPane({ onAccount, onCloud }: { onAccount: () => void; onClou
 	const subscribe = !!info && !current && info.billing.checkoutEnabled && canChoose(selection) && !pending && !opening && !checking;
 	const message = messages[error]?.[ko ? 0 : 1] ?? (ko ? "구독 정보를 확인하지 못했습니다." : "Couldn’t verify the subscription.");
 	return <section className="cloud cloud-plan" aria-busy={opening || checking}>
-		<div className="cloud-line">
-			<div className="cloud-item">
-				<b>{ko ? "이 기기의 덱" : "Local decks"}</b>
-				<span className="note">{ko ? "로그인 없이 원하는 만큼 만들고 편집할 수 있습니다." : "Create and edit unlimited decks without signing in."}</span>
-			</div>
-			<strong>{ko ? "무료" : "Free"}</strong>
-		</div>
+		<LocalDeckPlan ko={ko} />
 		<div className="cloud-line">
 			<div className="cloud-item">
 				<b>Decko Cloud{current ? " · " + current.gb + " GB" : ""}</b>
