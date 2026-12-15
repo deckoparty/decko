@@ -27,6 +27,7 @@ import { sameRatio, templateBase } from "../lib/formats";
 import { cloudFeatureEnabled } from "../lib/cloudFeature";
 import { CloudSync } from "./CloudSync";
 import { PartyAccount } from "./PartyAccount";
+import { PptUsage } from "./PptUsage";
 import { UsageRows } from "./Usage";
 import { useUpdate } from "../lib/updater";
 import { PlanPane } from "./PlanPane";
@@ -110,6 +111,7 @@ function General() {
 	return (
 		<>
 			{isMain && !remote && cloudFeatureEnabled() && <Row k="Decko Party"><PartyAccount /></Row>}
+			{!remote && <PptUsage />}
 			<Row k={t("language")}><Seg value={s.lang} options={[{ v: "ko", label: "한국어" }, { v: "en", label: "English" }]} onChange={(lang) => set((x) => ({ ...x, lang }))} /></Row>
 			<Row k={t("theme")}><Seg value={s.theme} options={[{ v: "system", label: t("themeSystem") }, { v: "dark", label: t("themeDark") }, { v: "light", label: t("themeLight") }]} onChange={(theme) => set((x) => ({ ...x, theme }))} /></Row>
 			<Row k={t("libraryDir")}>

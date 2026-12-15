@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { api, type PartyStatus } from "../lib/api";
 import { useT, type Key } from "../lib/i18n";
+import { notifyPptUsageAccountChanged } from "./PptUsage";
 
 type Phase = "checking" | "ready" | "browser" | "unknown" | "leaving";
 
@@ -22,6 +23,7 @@ export function PartyAccount() {
 			if (id !== request.current) return;
 			setProfile(current);
 			setPhase("ready");
+			notifyPptUsageAccountChanged();
 		} catch {
 			if (id === request.current) setPhase("unknown");
 		}
@@ -41,6 +43,8 @@ export function PartyAccount() {
 		setNotice(undefined);
 		try {
 			setProfile(await api.partySignIn());
+			notifyPptUsageAccountChanged();
+			void api.pptUsagePing().catch(() => {});
 			setPhase("ready");
 		} catch (e) {
 			if (e === "busy") { setPhase("unknown"); return; }
@@ -66,6 +70,7 @@ export function PartyAccount() {
 		}
 		setProfile(undefined);
 		setPhase("ready");
+		notifyPptUsageAccountChanged();
 	}
 
 	const busy = phase === "leaving" || phase === "checking";

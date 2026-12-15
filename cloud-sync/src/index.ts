@@ -1,5 +1,6 @@
 import { WorkerEntrypoint } from "cloudflare:workers";
 import { authenticate } from "./auth";
+import { eraseUsage, pruneUsage, usageOverview, usageVisit, type UsageConfig } from "./usage";
 import { checkRequestLimit, type RequestLimits } from "./request-limits";
 import { membership, billingAction, billingPreflight, unlinkBilling, webhook } from "./billing";
 import { upload, download, missing, sweep, erase } from "./blobs";
@@ -8,7 +9,7 @@ import { body, hashes, HttpError, json, manifest, type Env } from "./protocol";
 
 // Only the verified account issuer may be bound to this named entrypoint.
 // There is intentionally no HTTP deletion route.
-export class SyncErasure extends WorkerEntrypoint<Env> {
+export class SyncErasure extends WorkerEntrypoint<Env & UsageConfig> {
   async canEraseAccount(account: string): Promise<"allowed" | "subscription" | "retry"> {
     if (typeof account !== "string" || !/^[a-f0-9]{64}$/.test(account)) return "retry";
     return billingPreflight(this.env, account);
@@ -19,14 +20,21 @@ export class SyncErasure extends WorkerEntrypoint<Env> {
     // Do not remove slides if cancellation is unresolved. The ledger fences
     // future billing first; retries of each stage must be idempotent.
     if (!await unlinkBilling(this.env, account)) return false;
-    return erase(this.env, account);
+    return await erase(this.env, account) && await eraseUsage(this.env, account);
   }
 }
 
-async function sync(req: Request, env: Env & RequestLimits) {
+// Office can reach this only through an app-specific private binding. It must
+// authorize the PPT operator before calling; there is no HTTP read route.
+export class PptAnalyticsRead extends WorkerEntrypoint<Env & UsageConfig> {
+  overview() { return usageOverview(this.env); }
+}
+
+async function sync(req: Request, env: Env & RequestLimits & UsageConfig) {
   const url = new URL(req.url);
   const path = url.pathname;
   const method = req.method;
+  if (path === "/v1/analytics/visit" && method === "POST" && !url.search) return usageVisit(req, env);
   if (path === "/v1/billing/webhook" && method === "POST" && !url.search) return webhook(req, env);
   if (env.SYNC_ENABLED !== "true") throw new HttpError(503, "unavailable");
   const session = path === "/v1/session" && method === "GET";
@@ -93,6 +101,6 @@ export default {
     }
   },
   async scheduled(_controller, env) {
-    if (env.SYNC_ENABLED === "true") await sweep(env);
+    await Promise.all([env.SYNC_ENABLED === "true" ? sweep(env) : undefined, pruneUsage(env)]);
   },
-} satisfies ExportedHandler<Env & RequestLimits>;
+} satisfies ExportedHandler<Env & RequestLimits & UsageConfig>;

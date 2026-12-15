@@ -24,6 +24,7 @@
 //   TargetChip   이번 새 덱의 만들 방향 (2026.12.04)
 //   ChoiceMenu   갈래 고르기 메뉴. 갈래마다 무엇이 되는지 한 줄 (가져오기 · 만들 방향)
 //   Snow         12월 한 달 은은하게 내리는 눈 (Snow.tsx · 2026.12.03)
+import { PptUsage } from "./PptUsage";
 import { urlOk } from "../lib/urlAsk";
 import { open } from "@tauri-apps/plugin-dialog";
 import { openUrl } from "@tauri-apps/plugin-opener";
@@ -45,7 +46,7 @@ import { addPreset } from "../lib/templates";
 import { contentSize, enoughChange, stopTitle, suggestTitle } from "../lib/suggest";
 import Snow, { isChristmas } from "./Snow";
 
-export default function Home({ onSettings }: { onSettings?: (tab?: SettingsTab) => void }) {
+export default function Home({ onSettings, showUsageChoice }: { onSettings?: (tab?: SettingsTab) => void; showUsageChoice?: boolean }) {
 	const t = useT();
 	// 고른 엔진(Claude Code · Codex · Gemini)이 있는지 — 설정의 경로(비면 저절로 찾기)로 한 번 본다. 엔진 · 경로를 고치면 다시
 	// 쓰는 칸만 고른다 — 설정 전체를 보면 다른 설정 하나를 고칠 때마다 처음 화면 · 카드 목록 전체가 다시 그려졌다 (2026.12.03)
@@ -106,6 +107,7 @@ export default function Home({ onSettings }: { onSettings?: (tab?: SettingsTab) 
 								{onSettings && <button className="ghost" onClick={() => onSettings("agent")}>{t("settings")}</button>}
 							</div>
 						)}
+						{showUsageChoice && <PptUsage initial />}
 						<Composer pick={tpl} onPick={setTpl} used={used} into={into} noClaude={noClaude} onSettings={onSettings} />
 					</section>
 				)} />

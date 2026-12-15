@@ -14,6 +14,7 @@ use std::path::{Path, PathBuf};
 use tauri::{Manager, State, WebviewWindow};
 
 pub(crate) fn configured() -> bool { Api::configured() }
+pub(crate) use http::send_usage;
 
 fn storage(window: &WebviewWindow) -> Result<PathBuf> {
 	if !windows::is_app(window.label()) {

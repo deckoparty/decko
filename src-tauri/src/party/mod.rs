@@ -2,6 +2,7 @@
 // in settings, a project, collaboration state, the CLI or the webview.
 mod flow;
 use crate::runner::dpapi;
+use sha2::{Digest, Sha256};
 use std::{path::PathBuf, sync::Mutex};
 use tauri::{State, WebviewWindow};
 use tauri_plugin_opener::OpenerExt;
@@ -12,6 +13,21 @@ pub struct Party {
 	revoked: tokio::sync::watch::Sender<()>,
 	operation: tokio::sync::Mutex<Option<String>>,
 	cancel: Mutex<Option<oneshot::Sender<()>>>,
+	activity_scope: Mutex<Option<(String, String)>>,
+}
+
+pub(crate) struct ActivityLease {
+	pub token: String,
+	pub revoked: tokio::sync::watch::Receiver<()>,
+	pub local_account: String,
+	pub choice_session: String,
+}
+
+fn choice_session(token: &str) -> String {
+	format!("{:x}", Sha256::digest(format!("decko/ppt/usage/choice-session/v1/{token}")))
+}
+fn local_account(account: &str) -> String {
+	format!("{:x}", Sha256::digest(format!("decko/ppt/usage/local-account/v1/{account}")))
 }
 
 impl Party {
@@ -22,6 +38,42 @@ impl Party {
 		let token = session.clone().or_else(stored).filter(|t| flow::valid_token(t)).ok_or("unauthorized")?;
 		Ok((token, self.revoked.subscribe()))
 	}
+
+	fn remember_activity_scope(&self, token: &str, account: &str) {
+		if let Ok(mut scope) = self.activity_scope.lock() {
+			*scope = Some((choice_session(token), local_account(account)));
+		}
+	}
+	fn activity_scope(&self, proof: &str) -> Option<String> {
+		self.activity_scope.lock().ok()?.as_ref()
+			.filter(|(session, _)| session == proof).map(|(_, local)| local.clone())
+	}
+	fn clear_activity_scope(&self) {
+		if let Ok(mut scope) = self.activity_scope.lock() { scope.take(); }
+	}
+
+	// Only a settings/status render may resolve a persisted session with the
+	// existing issuer's /me. Foreground pings never resolve identity over the
+	// network to discover whether collection is allowed.
+	pub(crate) async fn activity_lease(&self, verify: bool) -> flow::Result<ActivityLease> {
+		let (token, mut revoked) = self.lease()?;
+		let choice_session = choice_session(&token);
+		let local_account = if let Some(local) = self.activity_scope(&choice_session) {
+			local
+		} else {
+			if !verify { return Err("unauthorized"); }
+			let account = tokio::select! { biased;
+				_ = revoked.changed() => return Err("unauthorized"),
+				result = flow::account(&token) => result?,
+			}.ok_or("unauthorized")?;
+			if revoked.has_changed().unwrap_or(true) { return Err("unauthorized"); }
+			self.remember_activity_scope(&token, &account);
+			local_account(&account)
+		};
+		if revoked.has_changed().unwrap_or(true) { return Err("unauthorized"); }
+		Ok(ActivityLease { token, revoked, local_account, choice_session })
+	}
+
 }
 
 #[derive(serde::Serialize)]
@@ -91,11 +143,13 @@ pub async fn party_status(window: WebviewWindow, party: State<'_, Party>) -> flo
 	};
 	let account = flow::account(token).await?;
 	if account.is_none() {
+		party.clear_activity_scope();
 		party.revoked.send_replace(());
 		*session = None;
 		forget()?;
 		return Ok(status(None, false));
 	}
+	if let Some(account) = &account { party.remember_activity_scope(token, account); }
 	Ok(status(account, persistent.as_ref() == Some(token)))
 }
 
@@ -123,6 +177,7 @@ pub async fn party_sign_in(window: WebviewWindow, party: State<'_, Party>) -> fl
 	party.cancel.lock().map_err(|_| "busy")?.take();
 	let signed = outcome?;
 	let persistent = persist(&signed.token).is_some();
+	party.remember_activity_scope(&signed.token, &signed.account);
 	*session = Some(signed.token);
 	let _ = window.set_focus();
 	Ok(status(Some(signed.account), persistent))
@@ -141,6 +196,7 @@ pub fn party_cancel(window: WebviewWindow, party: State<'_, Party>) -> flow::Res
 pub async fn party_sign_out(window: WebviewWindow, party: State<'_, Party>) -> flow::Result<()> {
 	main_only(&window)?;
 	let mut session = party.operation.try_lock().map_err(|_| "busy")?;
+	party.clear_activity_scope();
 	party.revoked.send_replace(());
 	let token = session.take().or_else(stored);
 	let removed = forget();
@@ -153,4 +209,37 @@ pub async fn party_sign_out(window: WebviewWindow, party: State<'_, Party>) -> f
 	};
 	removed?;
 	result.map_err(|_| "offline_logout")
+}
+
+#[cfg(test)]
+mod activity_scope_tests {
+	use super::*;
+	#[tokio::test]
+	async fn choices_are_account_local_and_pending_choices_are_session_local() {
+		let party = Party::default();
+		let fixture_token = |hex: &str| format!("ppt.{}.{}", hex.repeat(2), hex.repeat(64));
+		let a = fixture_token("a");
+		let b = fixture_token("b");
+		let a_later = fixture_token("c");
+		let account_a = "1".repeat(64);
+		let account_b = "2".repeat(64);
+		*party.operation.lock().await = Some(a.clone());
+		party.remember_activity_scope(&a, &account_a);
+		let first = party.activity_lease(false).await.unwrap();
+		assert_ne!(first.local_account, account_a);
+		party.clear_activity_scope();
+		party.revoked.send_replace(());
+		assert!(first.revoked.has_changed().unwrap());
+		*party.operation.lock().await = Some(b.clone());
+		assert!(party.activity_lease(false).await.is_err(), "no network or reuse of the previous scope");
+		party.remember_activity_scope(&b, &account_b);
+		let second = party.activity_lease(false).await.unwrap();
+		assert_ne!(first.local_account, second.local_account);
+		assert_ne!(first.choice_session, second.choice_session);
+		*party.operation.lock().await = Some(a_later.clone());
+		party.remember_activity_scope(&a_later, &account_a);
+		let first_again = party.activity_lease(false).await.unwrap();
+		assert_eq!(first.local_account, first_again.local_account);
+		assert_ne!(first.choice_session, first_again.choice_session, "the old screen cannot save a preference");
+	}
 }

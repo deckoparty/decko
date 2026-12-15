@@ -69,6 +69,7 @@ export interface FontFace { file: string; family: string[]; full: string[]; loca
 /** 깔린 추가 기능 폴더 하나 (extension.rs Item): manifest 를 못 읽었으면 error */
 export interface ExtItem { id: string; dir: string; manifest: any; error: string | null }
 
+export type PptUsageStatus = { available: boolean; opted_in: boolean | null; choice_session: string | null };
 export type PartyStatus = { account: string | null; persistent: boolean };
 
 export type CloudLink = { deckId: string; scope: string; revision: number };
@@ -83,6 +84,9 @@ export type CloudLibrary = { scope: string; canWrite: boolean; usedBytes: number
 
 export const api = {
 	// Only the local main window. No app token crosses the native boundary.
+	pptUsageStatus: () => invoke<PptUsageStatus>("ppt_usage_status"),
+	pptUsageSet: (share: boolean, choiceSession: string) => invoke<void>("ppt_usage_set", { share, choiceSession }),
+	pptUsagePing: () => invoke<void>("ppt_usage_ping"),
 	partyStatus: () => invoke<PartyStatus>("party_status"),
 	partySignIn: () => invoke<PartyStatus>("party_sign_in"),
 	partyCancel: () => invoke<void>("party_cancel"),
