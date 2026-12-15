@@ -22,10 +22,11 @@ beforeEach(() => {
 });
 afterEach(() => { act(() => root.unmount()); vi.unstubAllGlobals(); });
 
-it("덱이 있고 클라우드가 열린 빌드에서만 보이고, 누르면 요금제로 보낸다", async () => {
+it("신규 구독이나 가격을 제안하지 않고 동기화 설정으로 보낸다", async () => {
 	const open = vi.fn();
 	await show(2, open);
-	const go = buttons().find((b) => /GB/.test(b.textContent ?? ""));
+	const go = buttons().find((b) => b.classList.contains("cl-nudge-go"));
+	expect(host.textContent).not.toMatch(/\d+\s*(원|GB)|₩|Subscribe|구독하기/);
 	expect(go).toBeDefined();
 	await act(async () => go!.click());
 	expect(open).toHaveBeenCalled();

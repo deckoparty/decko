@@ -60,7 +60,7 @@ export default function Settings({ onClose, tab: first = "general" }: { onClose:
 	const t = useT();
 	const cloudReady = !remote && cloudFeatureEnabled();
 	const [requested, setTab] = useState<Tab>(first);
-	const tab = !cloudReady && (requested === "cloud" || requested === "plan") ? "general" : requested;
+	const tab = (requested === "cloud" && !cloudReady) || (requested === "plan" && remote) ? "general" : requested;
 	// 바깥을 누르면 닫는다 — 내보내기 · 릴리즈 팝업과 같게. 2026.11.26 : 설정만 바깥을 눌러도 남아 있다는 요청.
 	// 제목 줄의 설정 단추(누르면 닫혔다 바로 다시 열린다) · 떠 있는 메뉴 · 팝업(본문 밖에 그려진다)은 바깥으로 치지 않는다
 	const ref = useRef<HTMLDivElement>(null);
@@ -75,7 +75,8 @@ export default function Settings({ onClose, tab: first = "general" }: { onClose:
 		return () => removeEventListener("mousedown", k);
 	}, [onClose]);
 	const tabs: Tab[] = ["general", "templates", "agent", "image", "addins", "collab"];
-	if (cloudReady) tabs.push("cloud", "plan");
+	if (cloudReady) tabs.push("cloud");
+	if (!remote) tabs.push("plan");
 	tabs.push("update");
 	const names: Record<Tab, Key> = { cloud: "cloudTab", general: "general", templates: "templates", agent: "agent", image: "image", addins: "addins", collab: "collab", plan: "planTab", update: "update" };
 	return (
@@ -83,7 +84,7 @@ export default function Settings({ onClose, tab: first = "general" }: { onClose:
 		<div className="settings-scrim" aria-hidden />
 		<div className="settings" role="dialog" aria-modal="true" aria-label={t("settings")} ref={ref}>
 			<nav>
-				{tabs.map((x) => <button key={x} className={tab === x ? "on" : ""} onClick={() => setTab(x)}>{t(names[x])}</button>)}
+				{tabs.map((x) => <button key={x} className={tab === x ? "on" : ""} aria-current={tab === x ? "page" : undefined} onClick={() => setTab(x)}>{t(names[x])}</button>)}
 				<button className="close" onClick={onClose}>{t("close")} <span className="mono" style={{ fontSize: 10 }}>Esc</span></button>
 			</nav>
 			{/* 템플릿은 목록 · 편집 칸이 저마다 굴러야 해서 갈래 칸 전체가 굴리지 않는다 (2026.12.02) */}
@@ -96,7 +97,7 @@ export default function Settings({ onClose, tab: first = "general" }: { onClose:
 				{tab === "addins" && <ExtSettings />}
 				{tab === "collab" && <Collab />}
 				{tab === "cloud" && cloudReady && <CloudSync onPlan={() => setTab("plan")} onAccount={() => setTab("general")} />}
-				{tab === "plan" && cloudReady && <PlanPane onAccount={() => setTab("general")} onCloud={() => setTab("cloud")} />}
+				{tab === "plan" && <PlanPane cloudReady={cloudReady} onAccount={() => setTab("general")} onCloud={() => setTab("cloud")} />}
 				{tab === "update" && <Update />}
 			</div>
 		</div>

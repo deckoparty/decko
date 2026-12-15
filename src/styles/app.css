@@ -1673,6 +1673,7 @@ span.node.head:hover { color: var(--bg); background: var(--text); box-shadow: no
 .settings nav { padding: 22px 10px 22px 12px; border-right: 1px solid var(--hair); display: flex; flex-direction: column; gap: 2px; }
 .settings nav button { text-align: left; padding: 6px 10px; border-radius: 6px; color: var(--dim); }
 .settings nav button:hover { color: var(--text); }
+.settings nav button:focus-visible { outline: 1.5px solid var(--accent); outline-offset: -1px; }
 .settings nav button.on { color: var(--text); background: var(--raise); }
 .settings nav .close { margin-top: auto; color: var(--faint); }
 .settings .pane { overflow-y: auto; padding: 22px 28px 60px 18px; user-select: text; }
@@ -3153,7 +3154,8 @@ textarea.field { height: auto; padding: 8px 10px; line-height: 1.5; resize: vert
 .cloud-usage > div { display: flex; justify-content: space-between; font-variant-numeric: tabular-nums; }
 .settings .cloud .cloud-usage meter { width: 100%; }
 .cloud-tiers { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(130px, 100%), 1fr)); gap: 8px; margin-top: 16px; }
-.cloud-tiers button { display: grid; gap: 5px; padding: 14px; text-align: left; background: var(--raise); border-radius: var(--r-float); }
+.cloud-tier-preview { list-style: none; padding: 0; margin-bottom: 0; }
+.cloud-tiers button, .cloud-tier-preview li { display: grid; gap: 5px; padding: 14px; text-align: left; background: var(--raise); border-radius: var(--r-float); }
 .cloud-tiers b { font-size: 18px; font-weight: 600; }
 .cloud-tiers span { color: var(--dim); font-variant-numeric: tabular-nums; }
 .cloud-tiers button[aria-pressed="true"] { box-shadow: inset 0 0 0 1.5px var(--accent); }
