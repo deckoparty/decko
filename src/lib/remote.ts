@@ -144,8 +144,9 @@ const agentHandlers: Record<string, (a: Args) => Promise<unknown>> = {
 			const margins = deck.page || !pm ? pm : { ...pm, t: 24, b: 24 };
 			// 배율은 1280px 너비 기준: 큰 쪽 크기(1920 등)도 같은 토큰으로 본다
 			const k = Math.max(0.25, Math.min(1, Number(scale) || (list.length <= 2 ? 1 : 0.5)));
-			const { auditSlide, SELF_SKIP } = await import("./audit");
+			const { auditSlide, ownColors, SELF_SKIP } = await import("./audit");
 			const content: unknown[] = [];
+			const shots: { no: number; ref: (typeof list)[number]["ref"]; w: number; h: number; res: any; snap: any }[] = [];
 			for (const { no, ref } of list) {
 				const { w, h } = slideSize(deck, ref);
 				const { win, dispose } = await offscreen(id, ref.file, w, h);
@@ -155,8 +156,13 @@ const agentHandlers: Record<string, (a: Args) => Promise<unknown>> = {
 					res = await ask(win, { t: "audit", line: false }, 20000);
 					snap = await ask(win, { t: "snapshot", scale: k * Math.min(1, 1280 / w) }, 60000);
 				} finally { dispose(); }
+				shots.push({ no, ref, w, h, res, snap });
+			}
+			// 여러 쪽에 되풀이되는 템플릿 밖 색은 덱의 색이다 (audit.ts ownColors)
+			const deckColors = ownColors(shots.filter((x) => !x.res.error && !x.snap.error).map((x) => x.res.data.nodes), tpl);
+			for (const { no, ref, w, h, res, snap } of shots) {
 				if (res.error || snap.error) { content.push(say(`Slide ${no} (${ref.file}) could not be rendered: ${res.error || snap.error}`)); continue; }
-				const found = auditSlide(res.data.nodes, res.data.w, res.data.h, tpl, margins, deck.target === "web").filter((f) => !SELF_SKIP.has(f.rule));
+				const found = auditSlide(res.data.nodes, res.data.w, res.data.h, tpl, margins, deck.target === "web", deckColors).filter((f) => !SELF_SKIP.has(f.rule));
 				const [head, data] = String(snap.data).split(",");
 				content.push(say(`Slide ${no} (${ref.file}), ${w}×${h}px:\n${findingLines(found)}`));
 				content.push({ type: "image", data, mimeType: /image\/(\w+)/.exec(head)?.[0] ?? "image/png" });

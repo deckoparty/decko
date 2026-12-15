@@ -4,7 +4,7 @@ import { describe, expect, it, vi } from "vitest";
 // 점검(audit.ts)이 부르는 슬라이드 창 도구는 브라우저 창이 있어야 한다 — 여기서 쓰지 않으므로 비워 둔다
 vi.mock("./frames", () => ({ ask: vi.fn(), offscreen: vi.fn() }));
 
-import { auditFixPrompt, type AuditReport, auditSlide, contrastOf, type Node } from "./audit";
+import { auditFixPrompt, type AuditReport, auditSlide, contrastOf, type Node, ownColors } from "./audit";
 import { type Deck, repageCss, rethemeCss, templateBlock } from "./deck";
 import { houseStyle, pageMargins, systemPrompt, WRITING_RULES } from "./prompt";
 import { mergeReview, quoteBoxes, REVIEW_GUIDE, reviewPrompt, slideText } from "./review";
@@ -229,5 +229,32 @@ describe("Claude 검토 (review.ts)", () => {
 
 	it("JSON 이 없는 답은 오류로 알린다", () => {
 		expect(() => mergeReview(report(), per, "검토할 수 없습니다")).toThrow();
+	});
+});
+
+describe("덱이 스스로 쓰는 색 (ownColors)", () => {
+	const nv = (fill: string): Node => ({
+		path: [0, 1], tag: "div", cls: "", x: 100, y: 100, w: 200, h: 40, text: "", tbox: null, line: "",
+		font: BASIC.font, size: BASIC.scale.body.size, weight: 400, color: null, fill, border: null,
+		radius: 0, shadow: false, tshadow: false, gradient: false, clip: false, bg: null, ink: null,
+	});
+	const colorRule = (n: Node, own?: Set<string>) => auditSlide([n], 1280, 720, BASIC, null, false, own).some((f) => f.rule === "color");
+
+	it("템플릿 밖 색이 여러 쪽에 되풀이되면 덱의 색이라 짚지 않고, 한 쪽에만 나온 색은 계속 짚는다", () => {
+		const slides = [[nv("8e24aa")], [nv("8e24aa"), nv("00bcd4")], [nv("8e24aa")]];
+		const own = ownColors(slides, BASIC);
+		expect(own.has("8e24aa")).toBe(true);
+		expect(own.has("00bcd4")).toBe(false);
+		expect(colorRule(nv("8e24aa"))).toBe(true);
+		expect(colorRule(nv("8e24aa"), own)).toBe(false);
+		expect(colorRule(nv("00bcd4"), own)).toBe(true);
+	});
+	it("한 쪽만 재거나 템플릿이 없으면 덱의 색을 정하지 않는다", () => {
+		expect(ownColors([[nv("8e24aa")]], BASIC).size).toBe(0);
+		expect(ownColors([[nv("8e24aa")], [nv("8e24aa")]], null).size).toBe(0);
+	});
+	it("두 쪽뿐인 덱은 두 쪽 모두에 나와야 한다", () => {
+		expect(ownColors([[nv("8e24aa")], [nv("8e24aa")]], BASIC).has("8e24aa")).toBe(true);
+		expect(ownColors([[nv("8e24aa")], [nv("ff1744")]], BASIC).size).toBe(0);
 	});
 });

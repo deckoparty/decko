@@ -104,6 +104,20 @@ function colorCheck(tpl: Template) {
 	};
 }
 
+/** 덱이 스스로 쓰는 색 (2026.12.15) — 템플릿 팔레트 밖이어도 여러 쪽에 되풀이되는 색은 사람이 덱의 색으로 정한 것이다(원본 색감 되살리기 · 브랜드 색).
+ *  쪽마다 한 번씩 세어 쪽 수의 3(적으면 전부)쪽 이상에 나오면 덱의 색으로 보고 「템플릿 밖」으로 짚지 않는다. 한 쪽에만 나온 낯선 색은 그대로 짚는다.
+ *  전에는 덱 전체 색을 바꿔도 템플릿 팔레트는 그대로라 같은 경고가 쪽마다 남았고, 고친 뒤 점검이 Claude 에게 색을 되돌리라고 되돌려 보냈다 */
+export function ownColors(sets: Node[][], tpl: Template | null): Set<string> {
+	if (!tpl || sets.length < 2) return new Set();
+	const ok = colorCheck(tpl), need = Math.min(3, sets.length), n = new Map<string, number>();
+	for (const ns of sets) {
+		const seen = new Set<string>();
+		for (const x of ns) for (const c of [x.color, x.fill, x.border]) if (c && !ok(c)) seen.add(c);
+		for (const c of seen) n.set(c, (n.get(c) || 0) + 1);
+	}
+	return new Set([...n].filter(([, k]) => k >= need).map(([c]) => c));
+}
+
 /** 명도 대비 (WCAG 2.x) — 1 ~ 21 */
 const lum = (hex: string) => rgb(hex).map((v) => { const c = v / 255; return c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4; }).reduce((s, c, i) => s + c * [0.2126, 0.7152, 0.0722][i], 0);
 export const contrastOf = (a: string, b: string) => { const [x, y] = [lum(a), lum(b)].sort((p, q) => q - p); return (x + 0.05) / (y + 0.05); };
@@ -124,7 +138,7 @@ const boxOf = (ns: Node[], text = false): Box[] => ns.slice(0, 24).map((n) => (t
 
 /** 쪽 하나를 잰다 — 쪽 제목 자리는 덱 전체를 본 뒤 audit 끝에서 따로 짚는다. margins 는 여백을 잴 값(없으면 재지 않는다).
  *  web — 만들 방향이 「웹 표현 우선」인 덱. PowerPoint 에서 그림으로 굳는다는 까닭뿐인 규칙(그라데이션 · 글자 효과)은 짚지 않는다 */
-export function auditSlide(nodes: Node[], W: number, H: number, tpl: Template | null, margins: Margins | null, web = false): Finding[] {
+export function auditSlide(nodes: Node[], W: number, H: number, tpl: Template | null, margins: Margins | null, web = false, deckColors?: Set<string>): Finding[] {
 	const out: Finding[] = [];
 	const add = (rule: string, kind: AuditKind, msg: string, fix: string, ns: Node[] = [], text = false, detail?: string) => out.push({ rule, kind, msg, fix, boxes: boxOf(ns, text), detail });
 	const places = (n: number) => say("auditPlaces", { n });
@@ -145,7 +159,7 @@ export function auditSlide(nodes: Node[], W: number, H: number, tpl: Template | 
 		const offN = new Set<Node>();
 		for (const n of nodes) {
 			for (const [c, what] of [[n.color, "text"], [n.fill, "fill"], [n.border, "border"]] as const) {
-				if (c && !ok(c)) { off.set("#" + c, [...(off.get("#" + c) || []), what === "text" ? quote(n.text) : `${what} of <${n.tag}>`]); offN.add(n); }
+				if (c && !ok(c) && !deckColors?.has(c)) { off.set("#" + c, [...(off.get("#" + c) || []), what === "text" ? quote(n.text) : `${what} of <${n.tag}>`]); offN.add(n); }
 			}
 		}
 		if (off.size) {
@@ -249,6 +263,7 @@ export async function runAudit(dir: string, id: string, deck: Deck, tpl: Templat
 	const margins = deck.page || !pm ? pm : { ...pm, t: 24, b: 24 };
 	const per: { nodes: Node[]; H: number }[] = [];
 	const slides: SlideAudit[] = [];
+	const pending: { ref: Deck["slides"][number]; i: number; w: number; h: number; nodes: Node[] }[] = [];
 	const scope = opt.only?.length ? deck.slides.map((s, i) => (opt.only!.includes(s.id) ? i : -1)).filter((i) => i >= 0) : deck.slides.map((_, i) => i);
 	for (let k = 0; k < scope.length; k++) {
 		const i = scope[k];
@@ -269,8 +284,11 @@ export async function runAudit(dir: string, id: string, deck: Deck, tpl: Templat
 		if (shot) await api.absWriteBytes(join(dir, `${SHOTS}/${i + 1}.png`), bytesFromB64(shot.data.split(",")[1]));
 		const nodes: Node[] = res.data.nodes;
 		per.push({ nodes, H: res.data.h });
-		slides.push({ id: ref.id, no: i + 1, title: ref.title, findings: auditSlide(nodes, res.data.w, res.data.h, tpl, margins, deck.target === "web") });
+		pending.push({ ref, i, w: res.data.w, h: res.data.h, nodes });
 	}
+	// 덱이 스스로 쓰는 색은 쪽을 다 잰 뒤에야 안다
+	const deckColors = ownColors(pending.map((x) => x.nodes), tpl);
+	for (const x of pending) slides.push({ id: x.ref.id, no: x.i + 1, title: x.ref.title, findings: auditSlide(x.nodes, x.w, x.h, tpl, margins, deck.target === "web", deckColors) });
 	step(scope.length, scope.length);
 	// 쪽 제목 자리 — 표지(1쪽)는 빼고, 가장 많은 쪽이 쓰는 자리(8px 칸)를 기준으로 삼는다
 	const spots = titleSpots(per, tpl);
@@ -329,13 +347,18 @@ export async function selfCheck(id: string, deck: Deck, tpl: Template | null, pm
 	const web = deck.target === "web";
 	const touched = new Set(files.map((f) => f.replace(/\\/g, "/")));
 	const out: SelfFinding[] = [];
+	const measured: { i: number; ref: Deck["slides"][number]; w: number; h: number; now: Awaited<ReturnType<typeof measure>> }[] = [];
 	for (const [i, ref] of deck.slides.entries()) {
 		if (!touched.has(ref.file.replace(/\\/g, "/"))) continue;
 		// 그 쪽의 크기로 잰다 (쪽마다 다른 크기 · 2026.12.04)
 		const { w, h } = slideSize(deck, ref);
+		try { measured.push({ i, ref, w, h, now: await measure(id, ref.file, w, h) }); } catch { /* 그리지 못한 쪽은 사람이 점검에서 본다 */ }
+	}
+	// 이번 턴이 여러 쪽에 걸쳐 쓴 템플릿 밖 색은 덱의 색이다 — 되돌리라고 하지 않는다 (ownColors)
+	const deckColors = ownColors(measured.map((m) => m.now.nodes), tpl);
+	for (const { i, ref, w, h, now } of measured) {
 		try {
-			const now = await measure(id, ref.file, w, h);
-			const after = auditSlide(now.nodes, now.w, now.h, tpl, margins, web).filter((f) => !SELF_SKIP.has(f.rule));
+			const after = auditSlide(now.nodes, now.w, now.h, tpl, margins, web, deckColors).filter((f) => !SELF_SKIP.has(f.rule));
 			if (!after.length) continue;
 			let was: Finding[] = [];
 			if (before && old.has(ref.file)) {
