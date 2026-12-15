@@ -169,7 +169,7 @@ function groups(list: LibItem[], sort: Sort, recent: string[], lang: string, t: 
 type Payload = { k: "decks"; dirs: string[]; label: string } | { k: "folder"; id: string; label: string };
 
 /** top 은 보고 있는 폴더의 경로(「경영 보고 › 2026」 · 폴더가 아니면 빈 글)를 받아 위 칸을 그린다 — 새로 만들 곳을 주제 칸 곁에 적는다 */
-export default function Library({ items, inLib, reload, top, side }: { items: LibItem[] | null; inLib: Set<string>; reload: () => void; top: (into: string) => ReactNode; side: ReactNode }) {
+export default function Library({ items, inLib, reload, top, side, foot }: { items: LibItem[] | null; inLib: Set<string>; reload: () => void; top: (into: string) => ReactNode; side: ReactNode; foot?: ReactNode }) {
 	const t = useT();
 	const c = useSettings((x) => x.s.catalog);
 	const recent = useSettings((x) => x.s.recent);
@@ -575,6 +575,7 @@ export default function Library({ items, inLib, reload, top, side }: { items: Li
 				</div>
 				{/* 맨 아래: 카드를 끌어 놓으면 보낸다 */}
 				<div className="side-foot">
+					{foot}
 					{nav({ k: "trash" }, t("libTrash"), <Ico d={ICON.trash} />, bin?.length ?? "", "trash")}
 				</div>
 			</nav>

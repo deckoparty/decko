@@ -45,6 +45,7 @@ import { freshPresets, sampleIdOf, SIZE_SAMPLE } from "../lib/presets";
 import { addPreset } from "../lib/templates";
 import { contentSize, enoughChange, stopTitle, suggestTitle } from "../lib/suggest";
 import Snow, { isChristmas } from "./Snow";
+import CloudNudge from "./CloudNudge";
 
 export default function Home({ onSettings, showUsageChoice }: { onSettings?: (tab?: SettingsTab) => void; showUsageChoice?: boolean }) {
 	const t = useT();
@@ -96,6 +97,7 @@ export default function Home({ onSettings, showUsageChoice }: { onSettings?: (ta
 			{(busy || opening) && <div className="progress-line" />}
 			<Snow />
 			<Library items={items} inLib={inLib} reload={reload}
+				foot={onSettings && <CloudNudge decks={items?.length ?? 0} onOpen={() => onSettings("plan")} />}
 				side={<OpenActs engine={ENGINE_NAME[engine].split(" ")[0]} onImport={pickImport} onJoin={() => setJoin("")} />}
 				top={(into) => (
 					<section className="home-top">
