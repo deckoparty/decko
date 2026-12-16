@@ -117,6 +117,14 @@ describe("Decko Cloud monthly subscriptions", () => {
 		expect([...host.querySelectorAll<HTMLButtonElement>(".cloud-tiers button")].every(el => el.disabled)).toBe(true);
 		expect(api.cloudBilling).not.toHaveBeenCalled();
 	});
+	it("lists the monthly choices before sign-in, without enabling purchase", async () => {
+		vi.mocked(api.cloudPlan).mockRejectedValue("unauthorized");
+		await render();
+		for (const text of ["10 GB월 2,900원", "50 GB월 5,900원", "100 GB월 9,900원", "계정 전체 저장량", "로그인하세요"])
+			expect(host.textContent).toContain(text);
+		expect([...host.querySelectorAll<HTMLButtonElement>(".cloud-tiers button")].every((b) => b.disabled)).toBe(true);
+		expect(host.textContent).not.toContain("구독하기");
+	});
 	it("only offers tiers with verified remaining capacity", async () => {
 		vi.mocked(api.cloudPlan).mockResolvedValue({ ...free, billing: { ...free.billing, availableTiers: ["50gb"] } });
 		await render();
