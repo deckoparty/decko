@@ -128,16 +128,18 @@ async fn listen(listener: TcpListener, state: String) -> Result<String> {
 						.is_some_and(|tx| tx.send(msg).is_ok())
 				});
 				let (status, text) = if accepted {
-					(StatusCode::OK, "PPT 덱코 앱으로 돌아가세요. 이 창은 닫아도 됩니다.")
+					(StatusCode::OK, include_str!("login_done.html"))
 				} else {
-					(StatusCode::BAD_REQUEST, "Invalid login response.")
+					(StatusCode::BAD_REQUEST, include_str!("login_failed.html"))
 				};
 				(
 					status,
 					[
 						("cache-control", "no-store"),
 						("referrer-policy", "no-referrer"),
-						("content-security-policy", "default-src 'none'; frame-ancestors 'none'"),
+						("content-type", "text/html; charset=utf-8"),
+						// 글자 모양만 인라인 스타일로 허용한다. 스크립트 · 외부 자원 · 프레임은 계속 막는다.
+						("content-security-policy", "default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'"),
 					],
 					text,
 				)
