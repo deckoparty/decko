@@ -196,7 +196,6 @@ interface S {
 	/** 판 비교 — 고른 판(base)과 지금. 켜져 있으면 무대가 비교 렌즈, 쪽 목록이 바뀐 쪽을 보인다 */
 	vdiff: VersionDiff | null;
 	/** 비교 렌즈에 바뀐 곳(빨간 덧칠)을 그린다 */
-	vdiffMask: boolean;
 	/** 앱 밖 Claude Code 가 CLI 로 마지막에 다룬 덱 · 때 · 명령 (remote.ts touch). OUTSIDE_MS 안이면 그 덱에서 보내기 전에 한 번 묻는다 */
 	outside: { dir: string; at: number; cmd: string } | null;
 
@@ -1573,7 +1572,6 @@ export const useDeck = create<S>()((set, get) => ({
 	toast: null,
 	frames: new Set(),
 	vdiff: null,
-	vdiffMask: true,
 	outside: null,
 
 	openProject: async (dir) => {
