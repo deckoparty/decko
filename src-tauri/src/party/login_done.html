@@ -1,0 +1,25 @@
+<!doctype html>
+<html lang="ko">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Decko 로그인 완료</title>
+<style>
+:root{color-scheme:light dark;--bg:#f3f2ee;--card:#fff;--text:#1f1f22;--dim:#74726c;--line:#e4e2dc;--accent:#d9472c;--ok:#2f9e5b}
+@media(prefers-color-scheme:dark){:root{--bg:#1f1f22;--card:#28282c;--text:#f2f1ee;--dim:#a3a19b;--line:#38383d;--accent:#e8553a;--ok:#4cc27f}}
+*{box-sizing:border-box}
+body{margin:0;min-height:100vh;display:grid;place-items:center;background:var(--bg);color:var(--text);font:16px/1.6 system-ui,-apple-system,"Segoe UI","Malgun Gothic","Apple SD Gothic Neo",sans-serif}
+main{width:min(400px,calc(100vw - 32px));padding:44px 32px 28px;text-align:center;background:var(--card);border:1px solid var(--line);border-radius:20px;box-shadow:0 12px 40px rgba(0,0,0,.08)}
+.mark{width:64px;height:64px;margin:0 auto 22px;display:grid;place-items:center;border-radius:50%}
+.ok{color:var(--ok);background:color-mix(in srgb,var(--ok) 15%,transparent)}
+.no{color:var(--accent);background:color-mix(in srgb,var(--accent) 15%,transparent)}
+h1{margin:0 0 8px;font-size:21px;font-weight:700;letter-spacing:-.01em}
+p{margin:0;color:var(--dim);font-size:15px}
+small{display:block;margin-top:32px;color:var(--dim);font-size:12px;letter-spacing:.04em}
+</style>
+<main>
+<div class="mark ok"><svg viewBox="0 0 24 24" width="30" height="30" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg></div>
+<h1>로그인이 완료됐어요</h1>
+<p>Decko 앱으로 돌아가 계속 이용하세요.<br>이 창은 닫아도 됩니다.</p>
+<small>Decko Party</small>
+</main>
+</html>
