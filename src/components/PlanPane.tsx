@@ -154,19 +154,19 @@ function AccountPlans({ onAccount, onCloud, ko }: PlanActions & { ko: boolean })
 				? ko ? "이전 버전을 포함한 저장 용량을 초과했습니다. 사본은 내려받을 수 있습니다." : "Storage exceeded, including older versions. You can still download copies."
 				: ko ? "현재 읽기 전용입니다." : "Currently read only."}</p>}
 		</div>}
-		{info && <div className="cloud-caption">
+		{<div className="cloud-caption">
 			{syncLimits(ko)}<br />
 			{syncScope(ko)}
 		</div>}
-		{info && !current && !info.billing.manageEnabled && <>
+		{!current && !info?.billing.manageEnabled && <>
 			<p className="note">{ko ? "이전 클라우드 버전도 저장 공간을 사용합니다." : "Previous cloud versions also use storage."}</p>
 			<div className="cloud-tiers" role="group" aria-label={ko ? "월간 저장 공간" : "Monthly storage"}>
-				{tiers.map((p) => <button key={p.id} disabled={!subscribe || !canChoose(p.id)} aria-pressed={selection === p.id}
+				{tiers.map((p) => <button key={p.id} disabled={!subscribe || !canChoose(p.id)} aria-pressed={!!info && selection === p.id}
 					onClick={() => setTier(p.id)}>
 					<b>{p.gb} GB</b><span>{canChoose(p.id) ? monthly(p.krw, ko) : ko ? "신규 구독 마감" : "Currently full"}</span>
 				</button>)}
 			</div>
-			{!pending && <div className="cloud-line">
+			{!pending && info && <div className="cloud-line">
 				{info.billing.checkoutEnabled && canChoose(selection) ? <>
 					<span className="note">{ko ? "브라우저에서 최종 금액을 확인한 뒤 결제합니다. 매월 자동 갱신됩니다." : "Review the final amount in your browser. Renews monthly."}</span>
 					<button className="ghost cloud-buy" disabled={!subscribe} onClick={() => open(selection)}>
