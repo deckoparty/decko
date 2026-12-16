@@ -29,7 +29,7 @@ import { type Key, tNow } from "./i18n";
 
 const IN = (px: number) => px / 96;
 /** 서식 띠가 넣는 모양 도형 — rt.js GEOM 과 같은 이름 (PowerPoint 기본 도형 이름) */
-const GEOMS = new Set(["triangle", "rtTriangle", "diamond", "parallelogram", "trapezoid", "hexagon", "chevron", "homePlate", "rightArrow", "leftArrow", "upArrow", "downArrow"]);
+const GEOMS = new Set(["triangle", "rtTriangle", "diamond", "parallelogram", "trapezoid", "hexagon", "chevron", "homePlate", "rightArrow", "leftArrow", "upArrow", "downArrow", "round2SameRect"]);
 const PT = (px: number) => Math.round(px * 0.75 * 10) / 10;
 
 /** 사용자 지정 도형의 점 — rt.js parseNodes 꼴. 옛 뽑기 결과는 [x, y] 다 */

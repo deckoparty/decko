@@ -4672,18 +4672,36 @@
 	const picItem = async (el, s, r, op) => {
 		if (s.transform !== "none" || s.clipPath !== "none" || (s.maskImage && s.maskImage !== "none") || s.mixBlendMode !== "normal" || s.writingMode !== "horizontal-tb") return null;
 		if (s.filter !== "none" && !/^(\s*((brightness|contrast|grayscale|saturate|sepia)\([\d.]+\)|blur\([\d.]+px\)|url\(\s*["']?#recolor-accent[1-6]-(dark|light)["']?\s*\)))+\s*$/.test(s.filter)) return null;
-		if (!["fill", "cover"].includes(s.objectFit)) return null;
+		if (!["fill", "cover", "contain"].includes(s.objectFit)) return null;
 		if (["Top", "Right", "Bottom", "Left"].some((k) => parseFloat(s["padding" + k]))) return null;
 		const nw = el.naturalWidth, nh = el.naturalHeight;
 		if (!nw || !nh) return null;
 		const sides = ["Top", "Right", "Bottom", "Left"].map((k) => [parseFloat(s["border" + k + "Width"]) || 0, s["border" + k + "Style"], s["border" + k + "Color"]].join("|"));
 		if (new Set(sides).size > 1) return null;
 		const bw = parseFloat(s.borderTopWidth) || 0, on = bw > 0 && s.borderTopStyle !== "none";
+		// contain 은 그림이 실제로 그려진 자리만 원본 그림으로 넣는다 (테두리 · 둥근 모서리 · 그림자는 칸 전체에 걸리므로 굽는다).
+		// 빈 여백까지 한 장으로 구우면 PowerPoint 가 그림 가장자리에 가는 선을 그렸다
+		if (s.objectFit === "contain") {
+			if (on || parseFloat(s.borderTopLeftRadius) || s.boxShadow !== "none") return null;
+			const k = Math.min(r.w / nw, r.h / nh), w = nw * k, h = nh * k;
+			const [px, py] = s.objectPosition.split(/\s+/).map((x) => (x.endsWith("%") ? parseFloat(x) / 100 : 0.5));
+			r = { x: r.x + (r.w - w) * px, y: r.y + (r.h - h) * (py ?? 0.5), w, h };
+		}
 		if (on && !["solid", "dashed", "dotted"].includes(s.borderTopStyle)) return null;
 		const rad = [s.borderTopLeftRadius, s.borderTopRightRadius, s.borderBottomRightRadius, s.borderBottomLeftRadius];
 		if (new Set(rad).size > 1 || rad[0].trim().includes(" ")) return null;
 		if (s.boxShadow !== "none" && !simpleShadow(s)) return null;
 		let data = await toData(el.currentSrc || el.src);
+		// PowerPoint 2019 앞 판은 WebP 를 못 연다 — contain 으로 놓은 WebP 는 PNG 로 바꿔 넣는다
+		if (s.objectFit === "contain" && /^data:image\/webp[;,]/i.test(data || "")) {
+			const img = new Image();
+			img.src = data;
+			await img.decode();
+			const cv = document.createElement("canvas");
+			cv.width = nw; cv.height = nh;
+			cv.getContext("2d").drawImage(img, 0, 0);
+			data = cv.toDataURL("image/png");
+		}
 		if (!/^data:image\/(png|jpe?g|gif)[;,]/i.test(data || "")) return null;
 		// 채도 · 흐리게는 그림 픽셀에 입혀 넘긴다 — PowerPoint 에서 같은 효과를 서식으로 다는 꼴이 결과 그림을 본 그림으로 둬야 해서다 (exportPptx.ts picParts).
 		// 원본 크기에서 입히므로 흐리게 반지름은 원본 대 화면 배율만큼 키운다. 나머지(자르기 · 밝기 · 대비 · 색 · 테두리)는 그대로 PowerPoint 서식이다
@@ -7796,7 +7814,10 @@
 					const s = css(n.parentElement), c = color(s.color);
 					const tt = s.textTransform;
 					const raw = tt === "uppercase" ? n.nodeValue.toUpperCase() : tt === "lowercase" ? n.nodeValue.toLowerCase() : n.nodeValue;
-					if (!raw.trim() && !runs.length) continue;
+					// white-space: pre · pre-wrap · break-spaces 는 빈칸이 곧 들여쓰기다 — 합치거나 덜어 내지 않는다
+					const pre = /^(pre|pre-wrap|break-spaces)$/.test(s.whiteSpace);
+					const clean = pre ? (x) => x.replace(/\t/g, "    ").replace(/\r?\n/g, "") : (x) => x.replace(/\s+/g, " ");
+					if (!raw.trim() && !runs.length && !pre) continue;
 					const style = {
 						size: parseFloat(s.fontSize), weight: +s.fontWeight || 400, bold: +s.fontWeight >= 600, italic: s.fontStyle === "italic",
 						spacing: parseFloat(s.letterSpacing) || 0,
@@ -7824,15 +7845,18 @@
 						const down = line.top != null && top > line.top + 2 && top > line.bottom - half;
 						const back = wrapUp && line.top != null && top < line.top - 2 && bottom < line.top + half;
 						if (down || back) {
-							if (i > start) runs.push({ ...style, text: raw.slice(start, i).replace(/\s+/g, " "), soft });
+							// 빈칸을 지키는 글은 새 줄 앞의 들여쓰기가 새 줄 몫이다
+							const nl = pre ? raw.lastIndexOf("\n", i) : -1;
+							const cut = nl >= start ? nl + 1 : i;
+							if (cut > start) runs.push({ ...style, pre, text: clean(raw.slice(start, cut)), soft });
 							else if (!runs.length || runs[runs.length - 1].br) { /* 앞에 조각이 없으면 줄 바꿈만 */ }
-							start = i;
+							start = cut;
 							soft = true;
 							line.top = top; line.bottom = bottom;
 						} else if (line.top == null) { line.top = top; line.bottom = bottom; }
 						else { line.top = Math.min(line.top, top); line.bottom = Math.max(line.bottom, bottom); }
 					}
-					runs.push({ ...style, text: raw.slice(start).replace(/\s+/g, " "), soft });
+					runs.push({ ...style, pre, text: clean(raw.slice(start)), soft });
 				} else if (n.nodeType === 1) {
 					if (n.tagName === "BR") { runs.push({ text: "\n", br: true }); line.top = line.bottom = null; }
 					else if (noMark && isMark(n)) { /* 글머리 표지는 문단의 글머리로 넘긴다 */ }
@@ -7845,7 +7869,7 @@
 		runs.forEach((r, i) => {
 			if (r.br) return;
 			const next = runs[i + 1];
-			if (i === 0 || r.soft || runs[i - 1]?.br) r.text = r.text.replace(/^\s+/, "");
+			if (!r.pre && (i === 0 || r.soft || runs[i - 1]?.br)) r.text = r.text.replace(/^\s+/, "");
 			if (!next || next.soft || next.br) r.text = r.text.replace(/\s+$/, "");
 		});
 		return runs.filter((r) => r.br || r.text !== "");
@@ -7894,6 +7918,35 @@
 				if (o.overflowY !== "visible") { y0 = Math.max(y0, c.y); y1 = Math.min(y1, c.y + c.h); }
 			}
 			return x1 - x0 < 0.5 || y1 - y0 < 0.5 ? null : { x: x0, y: y0, w: x1 - x0, h: y1 - y0 };
+		};
+		/** 넘친 부분을 자르는 둥근 조상과 모서리를 맞댄 상자가 화면에서 잘려 보이는 반지름 [왼위, 오른위, 오른아래, 왼아래] */
+		const cornersOf = (el, box) => {
+			const out = [0, 0, 0, 0];
+			for (let a = el.parentElement; a && a !== root && a !== document.body; a = a.parentElement) {
+				const o = css(a);
+				if (o.overflowX === "visible" || o.overflowY === "visible") continue;
+				const c = R(a.getBoundingClientRect()), px = (k) => parseFloat(o[k]) || 0;
+				const bt = px("borderTopWidth"), br = px("borderRightWidth"), bb = px("borderBottomWidth"), bl = px("borderLeftWidth");
+				const left = box.x <= c.x + bl + 1, top = box.y <= c.y + bt + 1, right = box.x + box.w >= c.x + c.w - br - 1, bottom = box.y + box.h >= c.y + c.h - bb - 1;
+				[[left && top, "borderTopLeftRadius", bl], [right && top, "borderTopRightRadius", br], [right && bottom, "borderBottomRightRadius", br], [left && bottom, "borderBottomLeftRadius", bl]]
+					.forEach(([hit, k, w], i) => { if (hit) out[i] = Math.max(out[i], px(k) - w); });
+			}
+			return out;
+		};
+		/** 구운 그림의 모서리를 둥글게 도려낸다 */
+		const roundPng = async (data, box, radii) => {
+			if (!data || !radii.some((x) => x > 0.5)) return data;
+			const img = new Image();
+			img.src = data;
+			await img.decode();
+			const cv = document.createElement("canvas");
+			cv.width = img.naturalWidth; cv.height = img.naturalHeight;
+			const g = cv.getContext("2d");
+			g.beginPath();
+			g.roundRect(0, 0, cv.width, cv.height, radii.map((x) => x * (cv.width / box.w)));
+			g.clip();
+			g.drawImage(img, 0, 0);
+			return cv.toDataURL("image/png");
 		};
 		// 묶음 — 도형마다 그것을 낳은 요소와 그 조상 요소의 번호(g)를 단다. 내보낼 때 같은 요소에서 나온 도형 둘 이상을
 		// PowerPoint 그룹으로 묶는다 (exportPptx.ts groupSlides). 카드 하나가 상자 · 제목 · 본문으로 흩어지면 옮길 때 하나씩 끌어야 했다
@@ -8064,13 +8117,13 @@
 				return;
 			}
 			// 그림 — 서식을 PowerPoint 그림 서식으로 옮길 수 있으면 원본 그림 그대로 (PowerPoint 에서 다시 자르고 고친다)
-			if (ch.tagName === "IMG") { const it = await picItem(ch, s, r, op); if (it) { items.push(it); return; } }
+			if (ch.tagName === "IMG") { const it = await picItem(ch, s, r, op); if (it && !cornersOf(ch, it).some((x) => x > 0.5)) { items.push(it); return; } }
 			// 통째로 굽기 — 그 요소와 자식이 한 장의 그림이 된다
 			if (needsDeep(ch, s)) {
 				const pad = overflowOf(s), box = clipped(ch, { x: r.x - pad, y: r.y - pad, w: r.w + pad * 2, h: r.h + pad * 2 });
 				if (!box) return;
 				// 라이브 요소는 「live」 — 편집 가능하게 바꿀 길이 없고, PPTX 에서는 그 순간의 그림이 된다 (내보내기 안내 · inspect)
-				try { items.push({ type: "image", ...box, data: await cook(ch, box, true), alt: ch.getAttribute("alt") || ch.getAttribute("title") || "", baked: ch.tagName === "IFRAME" ? "live" : "whole", tag: ch.tagName.toLowerCase() }); } catch (e) { fails.push(`${ch.tagName} ${String(e)}`); }
+				try { items.push({ type: "image", ...box, data: await roundPng(await cook(ch, box, true), box, cornersOf(ch, box)), alt: ch.getAttribute("alt") || ch.getAttribute("title") || "", baked: ch.tagName === "IFRAME" ? "live" : "whole", tag: ch.tagName.toLowerCase() }); } catch (e) { fails.push(`${ch.tagName} ${String(e)}`); }
 				return;
 			}
 			// 바탕 · 테두리만 굽기 — 글자 · 자식은 그 위에 그대로 편집할 수 있게 남는다
@@ -8089,10 +8142,17 @@
 			if (bg?.grad) bg = { grad: { ...bg.grad, stops: bg.grad.stops.map((x) => ({ ...x, alpha: x.alpha * op })) } };
 			if (bg?.pic) { try { bg = { pic: { ...bg.pic, ...(await picFill(bg.pic.url)), alpha: op } }; } catch (e) { fails.push(`fill ${String(e)}`); bg = null; } }
 			if (!shallow && (fill || bg || (full && bc && bw))) {
-				const geom = isGeom(ch.getAttribute("data-shape")) ? ch.getAttribute("data-shape") : undefined;
+				let geom = isGeom(ch.getAttribute("data-shape")) ? ch.getAttribute("data-shape") : undefined;
+				let radius = parseFloat(s.borderTopLeftRadius) || 0, adj = ADJ[geom] && ch.hasAttribute("data-adj") ? adjOf(ch, geom) : undefined;
+				// 위 두 모서리 · 아래 두 모서리가 다르게 잘리면 PowerPoint 「둥근 위쪽 모서리」 도형(round2SameRect: 위 · 아래 반지름)
+				const [tl, tr, br, bl] = !geom && !radius ? cornersOf(ch, r) : [0, 0, 0, 0];
+				if (Math.max(tl, tr, br, bl) > 0.5 && tl === tr && br === bl) {
+					if (tl === br) radius = tl;
+					else { geom = "round2SameRect"; adj = [tl, br].map((x) => Math.round((x / Math.min(r.w, r.h)) * 100000)); }
+				}
 				// 모양 도형의 윤곽선도 넘긴다 — 화면이 모양을 따라 긋는다 (2026.12.02 「모양 도형의 윤곽선 · 그림자」). 사용자 지정 도형의 점은 곡선 손잡이째 (parseNodes)
 				// 조절값: 바꾼 것만 (PowerPoint 도형의 avLst · exportPptx putAdj)
-				items.push({ type: "box", ...r, geom, path: geom === "custom" ? parseNodes(ch.getAttribute("data-path")) : undefined, adj: ADJ[geom] && ch.hasAttribute("data-adj") ? adjOf(ch, geom) : undefined, bg, fill: fill ? { ...fill, alpha: fill.alpha * op } : null, line: full && bc && bw ? { ...bc, w: bw, dash: s.borderTopStyle } : null, radius: parseFloat(s.borderTopLeftRadius) || 0, round: s.borderTopLeftRadius.includes("%") && parseFloat(s.borderTopLeftRadius) >= 50, shadow: simpleShadow(s), fx: fxItem(ch) });
+				items.push({ type: "box", ...r, geom, path: geom === "custom" ? parseNodes(ch.getAttribute("data-path")) : undefined, adj, bg, fill: fill ? { ...fill, alpha: fill.alpha * op } : null, line: full && bc && bw ? { ...bc, w: bw, dash: s.borderTopStyle } : null, radius, round: s.borderTopLeftRadius.includes("%") && parseFloat(s.borderTopLeftRadius) >= 50, shadow: simpleShadow(s), fx: fxItem(ch) });
 			}
 			// 한 변만 그은 선 (구분선 · 밑줄 강조)
 			if (!shallow && !full) {
@@ -8117,8 +8177,17 @@
 					// 칸 글자는 안쪽 span 마다 서식이 달라 조각(run)으로 넘긴다. 문단(p · div)이 나뉘면 줄을 바꾼다
 					const runs = [];
 					const blocks = [...td.querySelectorAll("p, div, li")].filter((e) => !e.querySelector("p, div, li") && (e.innerText || "").trim());
-					if (blocks.length) blocks.forEach((bl, k) => { if (k) runs.push({ text: "\n", br: true }); runs.push(...runsOf(bl)); });
-					else runs.push(...runsOf(td));
+					// 줄 높이 · 문단 사이를 문단마다 단다 (exportPptx paraOpts) — 없으면 PowerPoint 기본 줄 간격이 되고 사이 여백이 사라진다
+					const lineRuns = (bl, before) => {
+						const own = runsOf(bl), lh = parseFloat(css(bl).lineHeight) || undefined;
+						own.forEach((x, i) => { if (!x.br && (i === 0 || own[i - 1].br)) x.para = { lh, before: i === 0 ? before : 0 }; });
+						return own;
+					};
+					if (blocks.length) blocks.forEach((bl, k) => {
+						if (k) runs.push({ text: "\n", br: true });
+						runs.push(...lineRuns(bl, k ? Math.max(parseFloat(css(blocks[k - 1]).marginBottom) || 0, parseFloat(css(bl).marginTop) || 0) : 0));
+					});
+					else runs.push(...lineRuns(td, 0));
 					// 세로 칸 — 줄이 바뀐 자리를 글자 위치(위쪽 좌표)로 찾는데, 세로쓰기는 글자마다 위쪽 좌표가 달라 글자마다 줄이 갈렸다 (2026.12.01 PowerPoint 에서 「80」 이 두 줄)
 					if (cs.writingMode !== "horizontal-tb") for (const run of runs) run.soft = false;
 					const va = { top: "top", bottom: "bottom" }[cs.verticalAlign] || "middle";
