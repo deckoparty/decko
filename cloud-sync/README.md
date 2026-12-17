@@ -98,3 +98,9 @@ Explicit provider configuration: `PPT_USAGE_ENABLED=true`, `PPT_USAGE_START=YYYY
 ### Same-subscription upgrade at renewal
 
 The authenticated client can request `POST /v1/billing/upgrade-preview` with `{tier}` to receive an expiring quote with `mode:"next-renewal"`, `nowKrw:0`, and the exact monthly price and next billing date. `POST /v1/billing/upgrade` accepts only the reviewed `{tier,quoteId}`; its pending acknowledgment never grants storage or charges today. The session can then report `upgradePending` or `upgradeScheduled:{tier,startsAt}` independently of the current paid quota. Both routes share the authenticated checkout limiter and forward no account tokens or payment data.
+
+### 코드 이용권 격리 연결
+
+이 경로는 `PPT_BILLING_ENV=sandbox`와 `PPT_SUBSCRIPTION_OFFICE=staged-v1`, 구독 Worker의 **`PptVoucherRedeemer` 명명 바인딩**(`PPT_VOUCHER_REDEEMER`)이 함께 있는 시험 구성에만 있다. 기본/운영 Wrangler에 이 바인딩을 넣지 않는다. 앱은 주 창의 Decko 계정에서 등록하며, 네이티브 서비스 인증과 현재 계정의 세션을 다시 확인한다. 코드는 사용자 지정 계정, 요금, 수납 및 청구 정보와 함께 보낼 수 없다.
+
+`GET /v1/session`의 `voucher`는 위 구성이 검증된 경우에만 나온다. `POST /v1/billing/redeem`은 해당 계정 한 번에 일회 코드를 확인하고, 실제 저장 공간은 다음 세션 조회에서만 확정된다. 구독과 이용권은 합산하지 않고 큰 용량만 사용한다. 계정의 유료 구독 및 갱신, 킥오프 주문, 취소나 기존 영수증과 분리된다. 기간은 격리 검증의 30/90일뿐이며 운영에 제시할 혜택은 출시 전에 별도로 확인한다.

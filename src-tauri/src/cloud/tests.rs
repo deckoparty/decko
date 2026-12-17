@@ -61,6 +61,7 @@ struct Store {
 	corrupt: bool,
 	reject: bool,
 	billing_posts: Vec<Value>,
+	voucher_posts: usize,
 }
 const TEST_CLOSE_TOKEN: &str = "1234567890abcdef1234567890abcdef1234567890abcdef1234567890abcdef";
 const TEST_DRAFT_EXPIRY: &str = "2098-01-01T00:00:00.000Z";
@@ -72,6 +73,16 @@ async fn server(State(store): State<Backing>, headers: HeaderMap, method: Method
 	}
 	let acct = digest(if token == "Bearer other" { b"other" } else { b"first" });
 	if uri.path() == "/v1/session" {
+		if token == "Bearer voucher-fixture" {
+			let grant = store.lock().unwrap().voucher_posts > 0;
+			let mut voucher = json!({"redeemAvailable":!grant});
+			if grant {
+				voucher["grant"] = json!({"tier":"50gb","until":"2098-01-01T00:00:00.000Z"});
+			}
+			return Json(json!({"accountId":acct,"canWrite":grant,"usedBytes":0,
+				"quotaBytes":if grant { 50_000_000_000u64 } else { 0 },
+				"billing":{"tier":null,"checkoutEnabled":false,"manageEnabled":false},"voucher":voucher})).into_response();
+		}
 		let new_draft = token == "Bearer close-draft";
 		let active = token != "Bearer paused" && token != "Bearer pending" && !token.starts_with("Bearer close-");
 		let quota: u64 = if active { 10_000_000_000 } else { 0 };
@@ -88,6 +99,12 @@ async fn server(State(store): State<Backing>, headers: HeaderMap, method: Method
 	let input = || serde_json::from_slice::<Value>(&body).unwrap();
 	let parts: Vec<_> = uri.path().trim_start_matches("/v1/").split('/').collect();
 	let reply = match (method, parts.as_slice()) {
+		(Method::POST, ["billing","redeem"]) => {
+			assert_eq!(token, "Bearer voucher-fixture");
+			assert_eq!(input(), json!({"code":format!("DP-G-{}", "C".repeat(48))}));
+			db.voucher_posts += 1;
+			json!({"active":true})
+		},
 		(Method::POST, ["billing","upgrade-preview"]) => {
 			assert_eq!(input(), json!({"tier":"50gb"}));
 			json!({"quoteId":"c".repeat(64), "fromTier":"10gb","tier":"50gb","nowKrw":0,"mode":"next-renewal","nextKrw":5900,
@@ -377,6 +394,28 @@ async fn billing_binds_the_verified_scope_and_does_not_grant_access() {
 	assert!(paid.billing_url(&paid.scope(), None, false).await.unwrap().url.starts_with("https://customer-portal.paddle.com/"));
 	assert_eq!(paid.plan().billing.tier, Some(Tier::Ten));
 	assert_eq!(paid.plan().quota_bytes, 10_000_000_000);
+}
+
+#[tokio::test]
+async fn voucher_is_account_bound_and_a_post_receipt_does_not_create_paid_access() {
+	let (url, store) = fake().await;
+	let recipient = Api::fixture(url.clone(), "voucher-fixture".into()).await.unwrap();
+	let legacy = Api::fixture(url.clone(), "paused".into()).await.unwrap();
+	let code = format!("DP-G-{}", "C".repeat(48));
+	assert_eq!(recipient.redeem_voucher("different", &code).await, Err("account"));
+	assert_eq!(recipient.redeem_voucher(&recipient.scope(), &format!("DL-G-{}", "C".repeat(48))).await, Err("voucher_invalid"));
+	assert_eq!(legacy.redeem_voucher(&legacy.scope(), &code).await, Err("voucher_unavailable"));
+	assert_eq!(store.lock().unwrap().voucher_posts, 0);
+	recipient.redeem_voucher(&recipient.scope(), &code).await.unwrap();
+	assert!(!recipient.plan().can_write);
+	assert_eq!(recipient.plan().quota_bytes, 0);
+	let refreshed = Api::fixture(url, "voucher-fixture".into()).await.unwrap();
+	assert!(refreshed.plan().can_write);
+	assert_eq!(refreshed.plan().quota_bytes, 50_000_000_000);
+	assert_eq!(refreshed.plan().billing.tier, None);
+	assert_eq!(refreshed.plan().voucher.unwrap().grant.unwrap().tier, super::http::Tier::Fifty);
+	assert_eq!(refreshed.redeem_voucher(&refreshed.scope(), &code).await, Err("voucher_unavailable"));
+	assert_eq!(store.lock().unwrap().voucher_posts, 1);
 }
 
 #[tokio::test]

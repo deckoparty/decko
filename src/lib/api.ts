@@ -89,6 +89,7 @@ export type CloudPlan = {
 		upgradeScheduled?: { tier: CloudTier; startsAt: string };
 		upgradeBlocked?: "billing_renewal_lock" | "billing_past_due" | "billing_no_renewal";
 	};
+	voucher?: { redeemAvailable: boolean; grant?: { tier: CloudTier; until: string } };
 };
 export type CloudLibrary = { scope: string; canWrite: boolean; usedBytes: number; quotaBytes: number; decks: CloudDeck[] };
 
@@ -106,6 +107,7 @@ export const api = {
 	cloudStatus: (dir: string | null) => invoke<CloudStatus>("cloud_status", { dir }),
 	cloudLibrary: () => invoke<CloudLibrary>("cloud_library"),
 	cloudPlan: () => invoke<CloudPlan>("cloud_plan"),
+	cloudRedeemVoucher: (scope: string, code: string) => invoke<void>("cloud_redeem_voucher", { scope, code }),
 	// Native opens a validated first-party checkout or Paddle customer portal.
 	// The desktop UI receives neither a login credential nor a payment URL.
 	cloudBilling: (scope: string, tier: CloudTier | null, browser = false) => invoke<void>("cloud_billing", { scope, tier, browser }),

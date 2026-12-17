@@ -76,3 +76,13 @@ npm run test:sync   # 기본 ../cloud-sync, 다른 위치라면 SYNC_PATH로 지
 - 수락은 기존 주문에 다음 회차 변경을 먼저 저장하고 동일 구독에 PATCH 한 번만 보낸다. 오류·불명 응답에서 새 요청은 하지 않고 `pending`을 표시한다. Paddle의 실제 항목이 확인되면 `upgradeScheduled`에 적용일을 표시한다.
 - 현재 구독료에 대응하는 기존 저장 용량은 남은 기간 유지한다. 검증된 **같은 구독과 고객, 정확한 다음 청구 기간과 새 상품, 통화·정가와 실제 완납, 환불/분쟁 없음**을 확인한 정상 `subscription_recurring` 영수증만 용량을 늘린다. 단순 구독 갱신 알림, PATCH 응답이나 결제 수단만 바꾼 거래로는 용량을 늘리지 않는다.
 - DO의 신규 테이블은 별도 `renewal_quotes_v1`, `renewal_changes_v1`이다. 기존 매출 원장은 수정하지 않는다. 격리 검증 `npm run typecheck && npm test && npm run test:sync`는 실제 고객·판매·외부 결제를 사용하지 않는다.
+
+### 격리 이용권 운영 바인딩
+
+운영 연결이 없는 `sandbox + PPT_SUBSCRIPTION_OFFICE=staged-v1`에만 개별 바인딩으로 노출한다. 별도 커서 키(기존 서명·계정 키와 분리)가 필요하다. 외부 요청·일반 앱 바인딩·운영 결제 모드에서는 접근할 수 없다.
+
+- `PptSubscriptionReader`: `POST https://ppt-subscriptions.internal/v1/read`. 유료 권한 원장만 앱 참조 코드/10·50·100GB/유효기간/상태로 축약한다. 미결제 주문·공유 코드 권리는 결제 내역이 아니다. 발급 코드 목록/커서와 잔존 권리는 읽기만 허용한다.
+- `PptSubscriptionIssuer`: 같은 비공개 출처의 `/v1/write`. 콘솔이 권한을 확인한 주체로부터 명시적 발급·회수를 받으며 결제 권한이나 Paddle API 쓰기를 갖지 않는다. 7일 이내에 첫 로그인 계정이 등록하는 1회용 코드이며 30일/90일 동안 지정 용량을 제공하는 고정 기간의 별도 권리다. 원문과 계정 식별자는 목록에 없고 요청을 재시도해도 두 번째 코드가 생성되지 않는다.
+- `PptVoucherRedeemer`: `POST /v1/redeem`. 인증·계정 범위를 확정한 동기화 Worker만 연결할 수 있다. 이미 보유한 유료 권리는 회수/만료되어도 유지한다. 동기화 서비스는 서명된 결제 용량과 별도 코드의 용량 중 큰 쪽을 기간 동안 적용한다. 이미 큰 유료 권리가 있거나 구매·변경이 처리 중이면 새 코드를 소모하지 않는다. 청구·갱신·업그레이드 예약을 만들거나 바꾸지 않는다.
+
+실제 운영 브리지, 공개 코드 입력 화면, 새 과금 또는 지원 기간은 이 격리 검증과 별개다. `node --test test/subscription-office.test.mjs`가 별도 Miniflare Worker/SQLite 바인딩에서 결제 서명, 계정별 코드 등록, 공개 경로 차단과 회수를 확인한다.
