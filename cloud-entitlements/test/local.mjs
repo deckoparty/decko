@@ -38,9 +38,8 @@ export function signed(data, config, options = {}) {
 	};
 }
 
-// Compiled only into a local Miniflare fixture. Advance a specific pending
-// order and its reconciliation deadline in SQLite without real-time waiting
-// or changing signature/entitlement clock behavior in the production module.
+// Compiled only into a local Miniflare fixture. Advance one reconciliation,
+// quote or draft deadline without changing production clocks or signatures.
 const aging = `
 import { PptSubscriptions as Base } from "./src/index.ts";
 import { draftLifetime } from "./src/paddle.ts";
@@ -50,8 +49,15 @@ export class PptSubscriptions extends Base {
 	expirePresenter(txn) {
 		return this.ctx.storage.sql.exec("UPDATE checkout_presenters_v1 SET expires=0 WHERE txn=?", txn).rowsWritten;
 	}
-	recheck(txn) {
-		this.ctx.storage.sql.exec("UPDATE orders SET due=0 WHERE txn=?", txn);
+	testRenewal(sub, at, nextEnds) {
+		return this.ctx.storage.sql.exec(\`UPDATE renewal_changes_v1 SET ends=?, nextEnds=?
+			WHERE orderId=(SELECT id FROM orders WHERE sub=?)\`, at, nextEnds, sub).rowsWritten;
+	}
+	expireQuote(token) {
+		return this.ctx.storage.sql.exec("UPDATE renewal_quotes_v1 SET expires=0 WHERE token=?", token).rowsWritten;
+	}
+	recheck(transaction) {
+		this.ctx.storage.sql.exec("UPDATE orders SET due=0 WHERE txn=? OR sub=?", transaction, transaction);
 		return this.sweep();
 	}
 	agePending(txn) {

@@ -80,13 +80,23 @@ async fn server(State(store): State<Backing>, headers: HeaderMap, method: Method
 			"billing":{"tier":tier,"checkoutEnabled":!active,"manageEnabled":active,
 				"checkoutChecking":(token=="Bearer close-checking").then_some(true),
 				"pendingTier":new_draft.then_some("50gb"),"pendingUntil":new_draft.then_some(TEST_DRAFT_EXPIRY),
-				"availableTiers":(token=="Bearer pending").then_some(vec!["50gb"])}})).into_response();
+				"availableTiers":(token=="Bearer pending").then_some(vec!["50gb"]),
+				"upgradePending":false,"paidUntil":active.then_some("2099-01-01T00:00:00.000Z"),"upgradeTiers":["50gb","100gb"]}})).into_response();
 	}
 	assert_eq!(headers["x-decko-account"].to_str().unwrap(), acct);
 	let mut db = store.lock().unwrap();
 	let input = || serde_json::from_slice::<Value>(&body).unwrap();
 	let parts: Vec<_> = uri.path().trim_start_matches("/v1/").split('/').collect();
 	let reply = match (method, parts.as_slice()) {
+		(Method::POST, ["billing","upgrade-preview"]) => {
+			assert_eq!(input(), json!({"tier":"50gb"}));
+			json!({"quoteId":"c".repeat(64), "fromTier":"10gb","tier":"50gb","nowKrw":0,"mode":"next-renewal","nextKrw":5900,
+				"nextBilledAt":"2099-01-01T00:00:00.000Z","expiresAt":"2098-01-01T00:00:00.000Z"})
+		},
+		(Method::POST, ["billing","upgrade"]) => {
+			assert_eq!(input(), json!({"tier":"50gb", "quoteId":"c".repeat(64)}));
+			json!({"pending":true})
+		},
 		(Method::POST, ["billing","checkout"]) => {
 			let data = input();
 			db.billing_posts.push(data.clone());
@@ -370,15 +380,26 @@ async fn billing_binds_the_verified_scope_and_does_not_grant_access() {
 }
 
 #[tokio::test]
-async fn legacy_membership_resumes_only_the_unpaid_tier() {
+async fn pending_and_upgrades_are_bound_to_the_exact_session_and_not_local_grants() {
 	use super::http::Tier;
 	let (url, _) = fake().await;
-	let pending = Api::fixture(url, "pending".into()).await.unwrap();
+	let pending = Api::fixture(url.clone(), "pending".into()).await.unwrap();
 	assert_eq!(pending.plan().billing.pending_tier, None);
 	assert_eq!(pending.plan().billing.available_tiers, Some(vec![Tier::Fifty]));
 	assert_eq!(pending.billing_url(&pending.scope(), Some(Tier::Ten), false).await.err(), Some("billing_capacity"));
 	assert!(pending.billing_url(&pending.scope(), Some(Tier::Fifty), false).await.unwrap().url.starts_with("https://decko.party/checkout/?_ptxn="));
 	assert_eq!(pending.plan().quota_bytes, 0);
+	let paid = Api::fixture(url, "valid".into()).await.unwrap();
+	assert!(pending.upgrade_preview(&pending.scope(), Tier::Fifty).await.is_err());
+	assert!(paid.upgrade_preview(&paid.scope(), Tier::Ten).await.is_err());
+	assert!(paid.upgrade_preview("other", Tier::Fifty).await.is_err());
+	let quote = paid.upgrade_preview(&paid.scope(), Tier::Fifty).await.unwrap();
+	assert_eq!((quote.now_krw, quote.next_krw), (0, 5900));
+	assert_eq!(paid.upgrade("other", Tier::Fifty, &quote.quote_id).await, Err("account"));
+	assert_eq!(paid.upgrade(&paid.scope(), Tier::Fifty, "wrong").await, Err(INVALID));
+	paid.upgrade(&paid.scope(), Tier::Fifty, &quote.quote_id).await.unwrap();
+	assert_eq!(paid.plan().quota_bytes, 10_000_000_000);
+	assert_eq!(paid.plan().billing.tier, Some(Tier::Ten));
 }
 
 #[tokio::test]

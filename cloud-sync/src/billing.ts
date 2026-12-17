@@ -7,6 +7,17 @@ const canonicalDate = (value: unknown): value is string => typeof value === "str
   Number.isFinite(Date.parse(value)) && new Date(value).toISOString() === value;
 const tiers = { "10gb": 10_000_000_000, "50gb": 50_000_000_000, "100gb": 100_000_000_000 } as const;
 type Tier = keyof typeof tiers;
+const prices: Record<Tier, number> = { "10gb": 2900, "50gb": 5900, "100gb": 9900 };
+type Change = "upgrade-preview" | "upgrade";
+
+function liveDate(value: unknown): value is string {
+  if (typeof value !== "string" || value.length > 30) return false;
+  const ts = Date.parse(value);
+  return Number.isFinite(ts) && ts > Date.now() && new Date(ts).toISOString() === value;
+}
+function validQuoteId(value: unknown): value is string {
+  return typeof value === "string" && /^[a-f0-9]{64}$/.test(value);
+}
 
 function tier(value: unknown): value is Tier {
   return typeof value === "string" && Object.hasOwn(tiers, value);
@@ -23,6 +34,7 @@ export async function membership(env: Env, account: string) {
   const result: { quotaBytes: number; billing: {
     tier: Tier | null; checkoutEnabled: boolean; manageEnabled: boolean; availableTiers?: Tier[];
     paidUntil?: string; checkoutChecking?: boolean; pendingTier?: Tier; pendingUntil?: string;
+    upgradeTiers?: Tier[]; upgradePending?: boolean; upgradeScheduled?: { tier: Tier; startsAt: string }; upgradeBlocked?: "billing_past_due" | "billing_renewal_lock" | "billing_no_renewal";
   } } = { quotaBytes: 0, billing: { tier: null, checkoutEnabled: false, manageEnabled: false } };
   const response = await env.ENTITLEMENTS.fetch(productUrl + account, { redirect: "manual" });
   if (response.status === 404) return result;
@@ -60,11 +72,29 @@ export async function membership(env: Env, account: string) {
         if (canonicalDate(value.pendingUntil)) result.billing.pendingUntil = value.pendingUntil;
       }
     }
+    const { billing } = result;
+    if (value.upgradeBlocked === "billing_renewal_lock" || value.upgradeBlocked === "billing_past_due" || value.upgradeBlocked === "billing_no_renewal") {
+      billing.upgradeBlocked = value.upgradeBlocked;
+      billing.checkoutEnabled = false;
+    }
+    const from = billing.tier;
+    if (from && value.upgradePending === false && value.upgradeScheduled && typeof value.upgradeScheduled === "object") {
+      const schedule = value.upgradeScheduled as Record<string, unknown>;
+      if (tier(schedule.tier) && tiers[schedule.tier] > tiers[from] && liveDate(schedule.startsAt) && schedule.startsAt === billing.paidUntil)
+        billing.upgradeScheduled = { tier: schedule.tier, startsAt: schedule.startsAt };
+    }
+    if (typeof value.upgradePending === "boolean" && (from || value.upgradePending)) {
+      billing.upgradePending = value.upgradePending;
+      const choices = value.upgradeTiers;
+      if (from && Array.isArray(choices) && choices.every(tier) && !billing.upgradePending && !billing.upgradeBlocked && !billing.upgradeScheduled) {
+        billing.upgradeTiers = Object.keys(tiers).filter(tier).filter(t => tiers[t] > tiers[from] && choices.includes(t));
+      }
+    }
   }
   return result;
 }
 
-function internal(env: Env, action: "can-erase" | "erase" | "checkout" | "manage" | "discard-draft", data: object) {
+function internal(env: Env, action: "can-erase" | "erase" | "checkout" | "manage" | "discard-draft" | Change, data: object) {
   if (!env.BILLING) throw new HttpError(503, "billing_unavailable");
   return env.BILLING.fetch(billingUrl + action, {
     method: "POST", redirect: "manual", headers: { "Content-Type": "application/json" },
@@ -146,6 +176,49 @@ export async function discardDraft(req: Request, env: Env, accountId: string) {
     if (status === 202 && value.pending === true) return json({ pending: true }, 202);
   }
   throw new HttpError(503, "billing_unavailable");
+}
+
+// No client-supplied amount, subscription ID, account or arbitrary price goes
+// to the billing service. It owns quote matching, payment and reconciliation.
+export async function changePlan(req: Request, env: Env, accountId: string, action: Change) {
+  if (!configured(env)) throw new HttpError(503, "billing_unavailable");
+  const data = await body(req, 1024);
+  if (!data || typeof data !== "object" || Array.isArray(data) || !("tier" in data) || !tier(data.tier)
+    || Object.keys(data).length !== (action === "upgrade-preview" ? 1 : 2)) {
+    throw new HttpError(400, "invalid_billing_request");
+  }
+  const target = data.tier;
+  const { billing } = await membership(env, accountId);
+  const mismatch = new HttpError(409, "billing_changed");
+  const invalid = new HttpError(400, "invalid_billing_request");
+  const unavailable = new HttpError(503, "billing_unavailable");
+  const input: { accountId: string; tier: Tier; quoteId?: string } = { accountId, tier: target };
+  if (billing.upgradeBlocked) throw new HttpError(409, billing.upgradeBlocked);
+  if (!billing.tier || billing.upgradePending !== false || !billing.upgradeTiers?.includes(target)) throw mismatch;
+  if (action === "upgrade") {
+    if (!("quoteId" in data) || !validQuoteId(data.quoteId)) throw invalid;
+    input.quoteId = data.quoteId;
+  }
+  const res = await internal(env, action, input);
+  if (res.status === 409) {
+    const body = await res.json<{ error?: unknown }>().catch(() => null);
+    if (body?.error === "billing_renewal_lock" || body?.error === "billing_past_due" || body?.error === "billing_no_renewal") throw new HttpError(409, body.error);
+    throw mismatch;
+  }
+  if (res.status === 422) throw mismatch;
+  if (res.status !== 200) throw unavailable;
+  const reply = await res.json<Record<string, unknown>>();
+  if (action === "upgrade" && reply.pending === true) return json({ pending: true });
+  if (action === "upgrade-preview") {
+    const { quoteId, fromTier, tier: to, mode, nowKrw, nextKrw, nextBilledAt, expiresAt } = reply;
+    if (validQuoteId(quoteId) && fromTier === billing.tier && tier(fromTier) && to === target
+      && mode === "next-renewal" && nowKrw === 0 && nextBilledAt === billing.paidUntil
+      && nextKrw === prices[target] && liveDate(nextBilledAt) && liveDate(expiresAt)
+      && Date.parse(expiresAt) < Date.parse(nextBilledAt)) {
+      return json({ quoteId, fromTier, tier: target, mode, nowKrw, nextKrw, nextBilledAt, expiresAt });
+    }
+  }
+  throw unavailable;
 }
 
 // Revocations and refunds must continue even during a sync or checkout pause.

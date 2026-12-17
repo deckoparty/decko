@@ -76,11 +76,18 @@ export type CloudLink = { deckId: string; scope: string; revision: number };
 export type CloudStatus = { configured: boolean; link: CloudLink | null };
 export type CloudDeck = { deckId: string; revision: number; title: string; updatedAt: string };
 export type CloudTier = "10gb" | "50gb" | "100gb";
+export type UpgradeQuote = {
+	quoteId: string; fromTier: CloudTier; tier: CloudTier; mode: "next-renewal"; nowKrw: 0; nextKrw: number;
+	nextBilledAt: string; expiresAt: string;
+};
 export type CloudPlan = {
 	scope: string; accountHint: string; canWrite: boolean; usedBytes: number; quotaBytes: number;
 	billing: {
 		tier: CloudTier | null; checkoutEnabled: boolean; manageEnabled: boolean; availableTiers?: CloudTier[];
 		paidUntil?: string; pendingTier?: CloudTier; pendingUntil?: string; checkoutChecking?: boolean;
+		upgradeTiers?: CloudTier[]; upgradePending?: boolean;
+		upgradeScheduled?: { tier: CloudTier; startsAt: string };
+		upgradeBlocked?: "billing_renewal_lock" | "billing_past_due" | "billing_no_renewal";
 	};
 };
 export type CloudLibrary = { scope: string; canWrite: boolean; usedBytes: number; quotaBytes: number; decks: CloudDeck[] };
@@ -104,6 +111,8 @@ export const api = {
 	cloudBilling: (scope: string, tier: CloudTier | null, browser = false) => invoke<void>("cloud_billing", { scope, tier, browser }),
 	cloudDiscardDraft: (scope: string, tier: CloudTier, pendingUntil: string) =>
 		invoke<{ discarded: true } | { pending: true }>("cloud_billing_discard_draft", { scope, tier, pendingUntil }),
+	cloudUpgradePreview: (scope: string, tier: CloudTier) => invoke<UpgradeQuote>("cloud_upgrade_preview", { scope, tier }),
+	cloudUpgrade: (scope: string, tier: CloudTier, quoteId: string) => invoke<void>("cloud_upgrade", { scope, tier, quoteId }),
 	cloudRun: (dir: string, optIn: string | null) => invoke<{ deckId: string; revision: number; received: boolean }>("cloud_run", { dir, optIn }),
 	cloudDisconnect: (dir: string) => invoke<void>("cloud_disconnect", { dir }),
 	cloudRestore: (scope: string, deckId: string, revision: number, dest: string, follow: boolean) =>

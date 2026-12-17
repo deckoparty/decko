@@ -538,3 +538,59 @@ test("uncertain purge keeps bytes reserved through confirmed cleanup, including 
   assert.equal(await fixture.erase(account("a")), true);
   assert.equal((await budget(fixture)).reserved_bytes, 4);
 });
+
+test("upgrade previews and confirmation use the same subject, higher tier and an explicit live server quote", async t => {
+  const target = await local({ billing: true });
+  t.after(() => target.mf.dispose());
+  const paidUntil = new Date(Date.now() + 86400000).toISOString();
+  const plan = { tier: "50gb", quotaBytes: 50e9, expiresAt: paidUntil, upgradeTiers: ["10gb", "50gb", "100gb", "100gb"], upgradePending: false };
+  target.plans.set(account("f"), plan);
+  const read = () => expect(request("f", "session", "GET", undefined, {}, target));
+  const post = (action, data, headers) => request("f", "billing/" + action, "POST", data, headers, target);
+  const preview = "upgrade-preview", upgrade = "upgrade", tier = "100gb", quoteId = "a".repeat(64);
+  const quote = { quoteId, fromTier: "50gb", tier, nowKrw: 0, mode: "next-renewal", nextKrw: 9900,
+    nextBilledAt: paidUntil, expiresAt: new Date(Date.now() + 180000).toISOString() };
+  assert.deepEqual((await read()).billing.upgradeTiers, [tier]);
+  await expect(post(preview, { tier: "10gb" }), 409);
+  await expect(post(preview, { tier: "50gb" }), 409);
+  await expect(post(preview, { tier }, { origin: "https://decko.party" }), 401);
+  await expect(post(upgrade, { tier, quoteId }, { "x-decko-account": account("a") }), 403);
+  await expect(post(upgrade, { tier }), 400);
+  await expect(post(upgrade, { tier, quoteId: "invalid" }), 400);
+  await expect(post(upgrade, { tier, quoteId, price: 1 }), 400);
+  assert.equal(target.billingCalls.length, 0);
+  for (const bad of [{ nowKrw: -1 }, { nowKrw: 20000 }, { nowKrw: 3.2 }, { nextKrw: 5900 }, { tier: "50gb" },
+    { mode: "prorated" }, { nextBilledAt: new Date(Date.now() + 172800000).toISOString() }, { fromTier: "10gb" }, { expiresAt: new Date(0).toISOString() }, { quoteId: "invalid" }]) {
+    target.replies.set("/v1/" + preview, { ...quote, ...bad });
+    await expect(post(preview, { tier }), 503);
+  }
+  target.replies.set("/v1/" + preview, { ...quote, customerId: "private" });
+  assert.deepEqual(await expect(post(preview, { tier })), quote);
+  assert.deepEqual(JSON.parse(target.billingCalls.at(-1).body), { tier, accountId: account("f") });
+  target.replies.set("/v1/" + upgrade, 409);
+  await expect(post(upgrade, { tier, quoteId }), 409, "billing_changed");
+  target.replies.set("/v1/" + upgrade, { pending: true, tier, customerId: "private" });
+  assert.deepEqual(await expect(post(upgrade, { tier, quoteId })), { pending: true });
+  assert.deepEqual(JSON.parse(target.billingCalls.at(-1).body), { accountId: account("f"), tier, quoteId });
+  assert.equal(target.billingCalls.at(-1).headers.has("authorization"), false);
+  target.plans.set(account("f"), { ...plan, upgradePending: true });
+  assert.equal((await read()).quotaBytes, 50e9);
+  assert.equal((await read()).billing.upgradeTiers, undefined);
+  await expect(post(upgrade, { tier, quoteId }), 409);
+  await expect(post(preview, { tier }), 409);
+  for (const upgradeBlocked of ["billing_renewal_lock", "billing_past_due"]) {
+    target.plans.set(account("f"), { ...plan, upgradeBlocked });
+    const result = await read();
+    assert.equal(result.billing.upgradeBlocked, upgradeBlocked);
+    assert.equal(result.billing.upgradeTiers, undefined);
+    await expect(post(preview, { tier }), 409, upgradeBlocked);
+    await expect(post(upgrade, { tier, quoteId }), 409, upgradeBlocked);
+  }
+  target.plans.set(account("f"), { ...plan, upgradeScheduled: { tier, startsAt: paidUntil } });
+  assert.deepEqual((await read()).billing.upgradeScheduled, { tier, startsAt: paidUntil });
+  assert.equal((await read()).quotaBytes, 50e9);
+  assert.equal((await read()).billing.upgradeTiers, undefined);
+  await expect(post(upgrade, { tier, quoteId }), 409);
+  target.plans.set(account("f"), { tier: "50gb", quotaBytes: 50e9 });
+  await expect(post(preview, { tier }), 409);
+});

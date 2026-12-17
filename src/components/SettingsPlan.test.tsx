@@ -496,3 +496,124 @@ describe("cancel unpaid checkout on actual native window close", () => {
 		expect(host.textContent).not.toContain("결제를 취소했어요");
 	});
 });
+
+const upgradeTen: CloudPlan = { ...ten, billing: { ...ten.billing, paidUntil: until, upgradeTiers: ["50gb", "100gb"], upgradePending: false } };
+const quote = {
+	quoteId: "a".repeat(64), fromTier: "10gb" as const, tier: "50gb" as const,
+	nowKrw: 0 as const, mode: "next-renewal" as const, nextKrw: 5900, nextBilledAt: until, expiresAt: "2099-01-01T12:30:00.000Z",
+};
+describe("same-subscription upgrade", () => {
+	beforeEach(() => {
+		vi.mocked(api.cloudPlan).mockResolvedValue(upgradeTen);
+		vi.spyOn(api, "cloudUpgradePreview").mockResolvedValue(quote);
+		vi.spyOn(api, "cloudUpgrade").mockResolvedValue();
+	});
+	it("moves keyboard focus to the estimate rather than the charge button and restores it on cancel", async () => {
+		await render();
+		await click("50 GB 변경 확인");
+		expect(document.activeElement).toBe(host.querySelector(".account-quote"));
+		await click("취소");
+		expect(document.activeElement).toBe(button("50 GB 변경 확인"));
+		expect(api.cloudUpgrade).not.toHaveBeenCalled();
+	});
+	it("retires an estimate if the latest read locks upgrades even with stale tier hints", async () => {
+		await render();
+		await click("50 GB 변경 확인");
+		vi.mocked(api.cloudPlan).mockResolvedValue({ ...upgradeTen, billing: { ...upgradeTen.billing, upgradeBlocked: "billing_past_due" } });
+		await act(async () => closed?.());
+		expect(host.textContent).toContain("미납");
+		expect(host.querySelector(".account-quote")).toBeNull();
+		vi.mocked(api.cloudPlan).mockResolvedValue(upgradeTen);
+		await click("다시 확인");
+		expect(button("50 GB 변경 확인")).toBeDefined();
+		expect(host.querySelector(".account-quote")).toBeNull();
+		expect(api.cloudUpgrade).not.toHaveBeenCalled();
+	});
+	it("reviews the prorated amount first, consumes it once and waits for a verified entitlement", async () => {
+		await render();
+		await click("50 GB 변경 확인");
+		expect(api.cloudUpgradePreview).toHaveBeenCalledExactlyOnceWith(ten.scope, "50gb");
+		expect(api.cloudUpgrade).not.toHaveBeenCalled();
+		const panel = host.querySelector(".account-quote")!;
+		for (const text of ["10 GB → 50 GB", "오늘 결제 없음", "다음 갱신", "월 5,900원", "매월 자동 갱신"]) expect(panel.textContent).toContain(text);
+		await click("취소");
+		expect(api.cloudUpgrade).not.toHaveBeenCalled();
+		await click("50 GB 변경 확인");
+		vi.mocked(api.cloudPlan).mockResolvedValue({ ...upgradeTen, billing: { ...upgradeTen.billing, upgradePending: true, upgradeTiers: [] } });
+		const pay = button("갱신일부터 변경");
+		await act(async () => { pay.click(); pay.click(); });
+		expect(api.cloudUpgrade).toHaveBeenCalledExactlyOnceWith(ten.scope, "50gb", quote.quoteId);
+		expect(host.textContent).toContain("5 GB / 10 GB");
+		expect(host.textContent).toContain("지금 결제되는 금액은 없어요");
+		expect(host.textContent).not.toMatch(/변경 확인|구독하기/);
+		vi.mocked(api.cloudPlan).mockResolvedValue({ ...upgradeTen, billing: { ...upgradeTen.billing,
+			upgradePending: false, upgradeTiers: [], upgradeScheduled: { tier: "50gb", startsAt: until } } });
+		await click("다시 확인");
+		expect(host.textContent).toContain("50 GB 변경 예약");
+		expect(host.textContent).toContain("5 GB / 10 GB");
+		vi.mocked(api.cloudPlan).mockResolvedValue(active);
+		await act(async () => closed?.());
+		expect(host.textContent).toContain("5 GB / 50 GB");
+		expect(api.cloudBilling).not.toHaveBeenCalled();
+	});
+	it("invalidates the preview after changing the target", async () => {
+		await render();
+		await click("50 GB 변경 확인");
+		await choice();
+		expect(host.querySelector(".account-quote")).toBeNull();
+		await click("100 GB 변경 확인");
+		expect(api.cloudUpgradePreview).toHaveBeenLastCalledWith(ten.scope, "100gb");
+		expect(host.querySelector(".account-quote")).toBeNull(); // stale 50 GB response
+		expect(api.cloudUpgrade).not.toHaveBeenCalled();
+	});
+	it("does not use an expired quote", async () => {
+		vi.useFakeTimers();
+		vi.mocked(api.cloudUpgradePreview).mockResolvedValue({ ...quote, expiresAt: new Date(Date.now() + 1000).toISOString() });
+		await render();
+		await click("50 GB 변경 확인");
+		await act(async () => { await vi.advanceTimersByTimeAsync(1100); });
+		expect(host.textContent).toContain("확인 시간이 지났어요");
+		expect(host.querySelector(".account-quote")).toBeNull();
+		expect(api.cloudUpgrade).not.toHaveBeenCalled();
+	});
+	it.each([
+		["billing_past_due", "미납"],
+		["billing_renewal_lock", "30분"],
+		["billing_changed", "상태나 금액이 바뀌"],
+		["offline", "서버에 연결할 수 없"],
+	])("keeps the current plan for %s and never blindly resubmits a charge", async (reason, copy) => {
+		vi.mocked(api.cloudUpgrade).mockRejectedValue(reason);
+		await render();
+		await click("50 GB 변경 확인");
+		await click("갱신일부터 변경");
+		expect(host.textContent).toContain(copy);
+		expect(host.textContent).toContain("5 GB / 10 GB");
+		expect(host.querySelector(".account-quote")).toBeNull();
+		if (reason === "offline" || reason === "billing_changed") expect(button("50 GB 변경 확인")).toBeUndefined();
+		await click("다시 확인");
+		expect(api.cloudUpgrade).toHaveBeenCalledTimes(1);
+		expect(api.cloudBilling).not.toHaveBeenCalled();
+	});
+	it.each(["billing_renewal_lock", "billing_past_due"] as const)("shows confirmed reason %s even before a new preview", async (upgradeBlocked) => {
+		vi.mocked(api.cloudPlan).mockResolvedValue({ ...upgradeTen, billing: { ...upgradeTen.billing, upgradeBlocked, upgradeTiers: [] } });
+		await render();
+		expect(host.textContent).toContain(upgradeBlocked === "billing_past_due" ? "미납" : "30분");
+		expect(button("구독 관리").disabled).toBe(false);
+		expect(host.textContent).not.toContain("변경 확인");
+	});
+});
+
+
+it("reviews the 50 to 100 GB upgrade without enabling a second subscription", async () => {
+	vi.mocked(api.cloudPlan).mockResolvedValue({ ...active, billing: { ...active.billing, paidUntil: until, upgradeTiers: ["100gb"], upgradePending: false } });
+	const estimate = { ...quote, fromTier: "50gb" as const, tier: "100gb" as const, nextKrw: 9900 };
+	const beforeCharge = vi.spyOn(api, "cloudUpgrade").mockResolvedValue();
+	vi.spyOn(api, "cloudUpgradePreview").mockResolvedValue(estimate);
+	await render();
+	await click("100 GB 변경 확인");
+	expect(host.querySelector(".account-quote")?.textContent).toContain("50 GB → 100 GB");
+	expect(host.querySelector(".account-quote")?.textContent).toContain("월 9,900원");
+	expect(host.textContent).not.toContain("GB 구독하기");
+	expect(beforeCharge).not.toHaveBeenCalled();
+	expect(api.cloudBilling).not.toHaveBeenCalled();
+});

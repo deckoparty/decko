@@ -128,6 +128,8 @@ pub fn run() {
 			cloud::cloud_plan,
 			cloud::cloud_billing,
 			cloud::cloud_billing_discard_draft,
+			cloud::cloud_upgrade_preview,
+			cloud::cloud_upgrade,
 			cloud::cloud_run,
 			cloud::cloud_disconnect,
 			cloud::cloud_restore,
@@ -583,6 +585,12 @@ mod acl_tests {
 	fn cloud_billing_discard_draft() -> u32 { 1 }
 
 	#[tauri::command]
+	fn cloud_upgrade_preview() -> u32 { 1 }
+
+	#[tauri::command]
+	fn cloud_upgrade() -> u32 { 1 }
+
+	#[tauri::command]
 	fn party_status() -> u32 { 1 }
 
 	#[tauri::command]
@@ -597,7 +605,7 @@ mod acl_tests {
 	#[test]
 	fn only_local_app_windows_call_app_and_cloud_commands() {
 		let app = mock_builder()
-			.invoke_handler(tauri::generate_handler![runner_list, cloud_plan, cloud_billing, cloud_billing_discard_draft,
+			.invoke_handler(tauri::generate_handler![runner_list, cloud_plan, cloud_billing, cloud_billing_discard_draft, cloud_upgrade_preview, cloud_upgrade,
 				party_status, ppt_usage_ping, ppt_usage_set, ppt_usage_status])
 			.build(tauri::generate_context!(test = true))
 			.unwrap();
@@ -607,7 +615,7 @@ mod acl_tests {
 		let audience = tauri::WebviewWindowBuilder::new(&app, "audience", Default::default()).build().unwrap();
 		let checkout = tauri::WebviewWindowBuilder::new(&app, "checkout-isolated", Default::default()).build().unwrap();
 		let local = if cfg!(windows) { "http://tauri.localhost/" } else { "tauri://localhost/" };
-		for cmd in ["runner_list", "cloud_plan", "cloud_billing", "cloud_billing_discard_draft",
+		for cmd in ["runner_list", "cloud_plan", "cloud_billing", "cloud_billing_discard_draft", "cloud_upgrade_preview", "cloud_upgrade",
 			"party_status", "ppt_usage_ping", "ppt_usage_set", "ppt_usage_status"] {
 			assert!(get_ipc_response(&main, call(cmd, local)).is_ok(), "{cmd} main");
 			assert!(get_ipc_response(&deck, call(cmd, local)).is_ok(), "{cmd} deck");

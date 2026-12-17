@@ -1,8 +1,10 @@
 import { catalog, paddleId, provider, type Config, type Provider } from "./catalog";
 import {
-	checkoutUrl, createCheckout, discardDraft, draftLifetime, maintenance, randomOrder, reconcile, validateCatalog,
+	checkoutUrl, createCheckout, discardDraft, draftLifetime, maintenance, randomOrder, reconcile,
 	type Event, type Order, type Snapshot,
 } from "./paddle";
+import { ProviderError, validateCatalog } from "./paddle-api";
+import { preview, refusal, renewalLock, update, type Term, type Upgrade } from "./upgrades";
 import { hexId } from "./receipts";
 
 const min = 60_000, presenterLifetime = 10 * min;
@@ -10,6 +12,7 @@ type Presenter = { token: string; expires: number; claimed: number };
 const deadline = (order: Order) => new Date(order.created + draftLifetime).toISOString();
 type Checkout = { url: string; closeToken?: string };
 export type Discard = { closeToken: string } | { tier: string; pendingUntil: string };
+type Quote = Term & { nextAmount: number; nextEnds: number; expires: number };
 export type Proof = { transactionId: string; priceId: string; subscriptionId: string | null; orderId: string | null };
 
 // 외부 요청이 중첩돼도 주문 생성은 한 번만 실행한다. 외부 조회 결과는 세대가 같을 때만 반영한다.
@@ -31,6 +34,15 @@ export class Orders {
 			CREATE TABLE IF NOT EXISTS checkout_presenters_v1 (
 				orderId TEXT PRIMARY KEY, txn TEXT NOT NULL, token TEXT NOT NULL UNIQUE, expires INTEGER NOT NULL, claimed INTEGER NOT NULL
 			) WITHOUT ROWID;
+			CREATE TABLE IF NOT EXISTS renewal_quotes_v1 (
+				orderId TEXT PRIMARY KEY, token TEXT NOT NULL, generation INTEGER NOT NULL, source TEXT NOT NULL,
+				target TEXT NOT NULL, nextAmount INTEGER NOT NULL, starts INTEGER NOT NULL, ends INTEGER NOT NULL,
+				nextEnds INTEGER NOT NULL, expires INTEGER NOT NULL, checking INTEGER NOT NULL DEFAULT 0
+			) WITHOUT ROWID;
+			CREATE TABLE IF NOT EXISTS renewal_changes_v1 (
+				orderId TEXT PRIMARY KEY, source TEXT NOT NULL, target TEXT NOT NULL,
+				starts INTEGER NOT NULL, ends INTEGER NOT NULL, nextEnds INTEGER NOT NULL, issued INTEGER NOT NULL, confirmed INTEGER NOT NULL DEFAULT 0
+			) WITHOUT ROWID;
 		`);
 	}
 
@@ -50,30 +62,51 @@ export class Orders {
 			order.id, order.txn).toArray()[0];
 	}
 
-	// 주문 자체가 약속 용량의 예약이다. 결과 불명·정지·미납도 실제 취소가 확인되기 전에는 남긴다.
-	private available(cfg: Provider, existing?: Order) {
-		if (!cfg.enabled) return [];
-		let offers = cfg.prices;
-		if (existing) {
-			if (existing.state !== "pending" || !existing.txn || existing.created + draftLifetime <= Date.now()) return [];
-			offers = offers.filter(p => p.sku === existing.price);
-		}
-		// Keep the current production admission mode; a zero caps only capped mode.
+	private unchanged(order: Order) {
+		const latest = this.current(order.owner);
+		return latest?.id === order.id && latest.generation === order.generation && latest.state === order.state &&
+			latest.currentPrice === order.currentPrice && latest.sub === order.sub && latest.customer === order.customer;
+	}
+
+	private reconfirm(cfg: Provider, order: Order) {
+		return reconcile(cfg, order, this.renewal(order));
+	}
+
+	private renewal(order: Order) {
+		return this.sql.exec<Upgrade>("SELECT * FROM renewal_changes_v1 WHERE orderId=?", order.id).toArray()[0];
+	}
+
+	// 판매 모드는 신규 주문·상향 차액에만 관여한다. 결제된 권한과 갱신·관리·환불은 별도다.
+	private capacity(cfg: Provider) {
+		if (!cfg.enabled) return -1;
 		const mode = this.env.PPT_ADMISSION_MODE ?? "capped";
-		if (mode === "metered") return offers.map(p => p.tier);
+		if (mode === "metered") return Infinity;
 		const raw = this.env.PPT_PROMISED_BYTES_LIMIT;
-		if (mode !== "capped" || !raw || !/^[1-9][0-9]{0,15}$/.test(raw)) return [];
+		if (mode !== "capped" || !raw || !/^[1-9][0-9]{0,15}$/.test(raw)) return -1;
 		let left = Number(raw);
-		if (!Number.isSafeInteger(left)) return [];
-		const usage = this.sql.exec<{sku: string; n: number}>(`
-			SELECT currentPrice AS sku, COUNT(*) AS n FROM orders WHERE state!='canceled' GROUP BY currentPrice
+		if (!Number.isSafeInteger(left)) return -1;
+		// 계정마다 기존 요금제와 미확인 변경 중 큰 쪽을 한 번만 예약한다.
+		const usage = this.sql.exec<{ sku: string; target: string | null; n: number }>(`
+			SELECT o.currentPrice AS sku, u.target, COUNT(*) AS n FROM orders o
+			LEFT JOIN renewal_changes_v1 u ON u.orderId=o.id
+			WHERE o.state!='canceled' GROUP BY o.currentPrice,u.target
 		`);
-		for (const { sku, n } of usage) {
+		for (const { sku, target, n } of usage) {
 			const plan = cfg.prices.find(p => p.sku === sku);
-			if (!plan || n > Math.floor(left / plan.quotaBytes)) return [];
-			left -= n * plan.quotaBytes;
+			const hold = target === null ? plan : cfg.prices.find(p => p.sku === target);
+			if (!plan || !hold) return -1;
+			const bytes = Math.max(plan.quotaBytes, hold.quotaBytes);
+			if (n > Math.floor(left / bytes)) return -1;
+			left -= n * bytes;
 		}
-		return (existing ? offers : offers.filter(p => p.quotaBytes <= left)).map(p => p.tier);
+		return left;
+	}
+
+	private available(cfg: Provider, existing?: Order) {
+		if (existing && (existing.state !== "pending" || !existing.txn || existing.created + draftLifetime <= Date.now())) return [];
+		const left = this.capacity(cfg);
+		if (left < 0) return [];
+		return cfg.prices.filter(p => existing ? p.sku === existing.price : p.quotaBytes <= left).map(p => p.tier);
 	}
 
 	read(owner: string) {
@@ -92,9 +125,30 @@ export class Orders {
 		const checkoutChecking = !ends && !!order && !order.sub &&
 			(order.state !== "pending" || order.created + draftLifetime <= Date.now());
 		const expires = draft && order ? this.presenter(order)?.expires ?? 0 : 0;
+		const renewal = order && this.renewal(order);
+		const scheduled = ends && renewal?.confirmed && renewal.ends === ends && renewal.ends > Date.now() && prices.find(p => p.sku === renewal.target);
+		const upgradePending = !!renewal && !scheduled;
+		const source = prices.find(p => p.sku === order?.currentPrice);
+		const canMoveUp = !!source && prices.some(p => p.quotaBytes > source.quotaBytes);
+		// Old "active" rows can have a capped cancellation/pause horizon. Only
+		// "renewable" proves that the paid expiry really is the next bill date.
+		const upgradeEnabled = this.env.PPT_UPGRADES_ENABLED === "renewal";
+		const upgradeBlocked = cfg?.enabled && (upgradeEnabled || renewal) && order?.sub && canMoveUp
+			? order.state === "past_due" ? "billing_past_due"
+				: order.state === "no_renewal" ? "billing_no_renewal"
+				: !renewal && order.state === "renewable" && ends && ends <= Date.now() + renewalLock ? "billing_renewal_lock" : null
+			: null;
+		const left = cfg && upgradeEnabled && ends && price && order && (order.state === "active" || order.state === "renewable") && order.sub && order.customer &&
+			order.currentPrice === price.sku && grants.length === 1 && !renewal &&
+			ends > Date.now() + renewalLock && !this.erased(owner) ? this.capacity(cfg) : -1;
+		const upgradeTiers = price && left >= 0 ? prices.filter(p => p.quotaBytes > price.quotaBytes &&
+			p.quotaBytes - price.quotaBytes <= left).map(p => p.tier) : [];
 		return {
 			...(draft && order ? { pendingTier: draft.tier, ...(expires <= Date.now() ? { pendingUntil: deadline(order) } : {}) } : {}),
 			...(checkoutChecking ? { checkoutChecking: true } : {}),
+			...(order?.sub && (upgradeEnabled || renewal) ? { upgradeTiers, upgradePending } : {}),
+			...(scheduled && renewal ? { upgradeScheduled: { tier: scheduled.tier, startsAt: new Date(renewal.ends).toISOString() } } : {}),
+			...(upgradeBlocked ? { upgradeBlocked } : {}),
 			tier: price?.tier ?? null, quotaBytes: price?.quotaBytes ?? 0,
 			status: ends ? "active" : "inactive", expiresAt: ends ? new Date(ends).toISOString() : null,
 			checkoutEnabled: availableTiers.length > 0, availableTiers,
@@ -113,6 +167,7 @@ export class Orders {
 			this.sql.exec("INSERT OR IGNORE INTO erased VALUES (?)", owner);
 			this.sql.exec("UPDATE subscriptions SET owner=NULL, ends=0 WHERE owner=?", owner);
 			this.sql.exec("DELETE FROM checkout_presenters_v1 WHERE orderId IN (SELECT id FROM orders WHERE owner=?)", owner);
+			this.sql.exec("DELETE FROM renewal_quotes_v1 WHERE orderId IN (SELECT id FROM orders WHERE owner=?)", owner);
 			this.sql.exec("UPDATE orders SET owner=NULL, customer=NULL WHERE owner=?", owner);
 		});
 		return 200;
@@ -142,7 +197,7 @@ export class Orders {
 		const price = cfg.prices.find(p => p.tier === tier);
 		if (!price) return 422;
 		const order = randomOrder(), now = Date.now();
-		// 한 SQLite 트랜잭션에서 계정, 기존 예약, 전체 약속량을 확인하고 외부 통신보다 먼저 선점한다.
+		// 한 SQLite 트랜잭션에서 계정과 판매 모드에 맞게 확인하고 외부 통신 전에 주문을 선점한다.
 		const admitted = this.storage.transactionSync(() => {
 			const state = this.read(owner);
 			if (state.checkoutChecking) return "billing_pending" as const;
@@ -236,6 +291,71 @@ export class Orders {
 		return typeof claim === "number" ? claim : this.finishDiscard(cfg, claim.order, claim.price, true);
 	}
 
+	async upgrade(owner: string, tier: string, quoteId: string | null) {
+		const cfg = provider(this.env);
+		if (!cfg || this.env.PPT_UPGRADES_ENABLED !== "renewal") return 503;
+		const order = this.current(owner), target = cfg.prices.find(p => p.tier === tier);
+		if (!target) return 422;
+		const source = cfg.prices.find(p => p.sku === order?.currentPrice);
+		if (!order?.sub || !source || source.amount >= target.amount) return 409;
+		const live = this.read(owner);
+		if (live.upgradeBlocked) return live.upgradeBlocked;
+		if (!live.upgradeTiers?.includes(target.tier)) return 409;
+
+		// A quote can authorize one confirmation on the same owner/order/revision only.
+		const quote = quoteId && this.sql.exec<Quote>(`UPDATE renewal_quotes_v1 SET checking=1
+			WHERE orderId=? AND generation=? AND source=? AND target=? AND token=? AND expires>? AND checking=0
+			RETURNING starts,ends,nextAmount,nextEnds,expires`, order.id, order.generation, source.sku, target.sku, quoteId, Date.now()).toArray()[0];
+		if (quoteId !== null && !quote) return 409;
+		try {
+			const [state, valid] = await Promise.all([this.reconfirm(cfg, order), validateCatalog(cfg, target)]);
+			if (!valid) return 503;
+			if (state.pastDue) return "billing_past_due";
+			if (state.noRenewal) return "billing_no_renewal";
+			if (state.upgradable && state.ends && state.ends <= Date.now() + renewalLock) return "billing_renewal_lock";
+			if (!state.upgradable || state.sku !== source.sku || !state.starts || !state.ends || !this.unchanged(order) ||
+				state.ends !== Date.parse(this.read(owner).expiresAt ?? "")) return 409;
+			const term = { starts: state.starts, ends: state.ends };
+			const next = await preview(cfg, order, target, term);
+			if (!next || !this.unchanged(order) ||
+				!this.read(owner).upgradeTiers?.includes(target.tier)) return 409;
+			if (!quote) {
+				const token = randomOrder(), expires = Math.min(Date.now() + 2 * min, term.ends - renewalLock);
+				if (expires <= Date.now()) return 409;
+				if (!this.sql.exec(`INSERT INTO renewal_quotes_v1 VALUES(?,?,?,?,?,?,?,?,?,?,0)
+					ON CONFLICT(orderId) DO UPDATE SET token=excluded.token,generation=excluded.generation,source=excluded.source,
+					target=excluded.target,nextAmount=excluded.nextAmount,starts=excluded.starts,
+					ends=excluded.ends,nextEnds=excluded.nextEnds,expires=excluded.expires,checking=0
+					WHERE checking=0 OR expires<=?`, order.id, token, order.generation, source.sku, target.sku,
+					target.amount, term.starts, term.ends, next.ends, expires, Date.now()).rowsWritten) return 409;
+				return { quoteId: token, fromTier: source.tier, tier: target.tier, mode: "next-renewal" as const,
+					nowKrw: 0, nextKrw: target.amount, nextBilledAt: new Date(term.ends).toISOString(), expiresAt: new Date(expires).toISOString() };
+			}
+			if (quote.nextAmount !== target.amount || quote.starts !== term.starts || quote.ends !== term.ends || quote.nextEnds !== next.ends ||
+				quote.expires <= Date.now() || term.ends <= Date.now() + renewalLock)
+				return 409;
+			const issued = Date.now();
+			// Check capacity and persist the non-retryable hold BEFORE the one mutating PATCH.
+			if (!this.storage.transactionSync(() => {
+				if (!this.unchanged(order) || !this.read(owner).upgradeTiers?.includes(target.tier) ||
+					!this.sql.exec("DELETE FROM renewal_quotes_v1 WHERE orderId=? AND token=? AND checking=1 AND expires>?",
+						order.id, quoteId, issued).rowsWritten) return false;
+				this.sql.exec("INSERT INTO renewal_changes_v1 VALUES(?,?,?,?,?,?,?,0)", order.id, source.sku, target.sku, term.starts, term.ends, next.ends, issued);
+				this.sql.exec("UPDATE orders SET generation=generation+1,due=? WHERE id=?", issued + min, order.id);
+				return true;
+			})) return 409;
+			const code = await update(cfg, order.sub, target);
+			if (code !== 200) this.sql.exec("DELETE FROM renewal_changes_v1 WHERE orderId=? AND issued=?", order.id, issued);
+			this.sql.exec("UPDATE orders SET due=0 WHERE id=? AND state!='canceled'", order.id);
+			return code;
+		} catch (error) {
+			if (error instanceof ProviderError && [400, 409].includes(error.status)) return refusal(error);
+			throw error;
+		} finally {
+			if (quoteId) this.sql.exec("DELETE FROM renewal_quotes_v1 WHERE orderId=? AND token=?", order.id, quoteId);
+		}
+	}
+
 	async verify(proof: Proof) {
 		const cfg = provider(this.env);
 		if (!cfg) return 503;
@@ -243,19 +363,24 @@ export class Orders {
 		const price = cfg.prices.find(p => p.sku === priceId);
 		if (!paddleId(txn, "txn") || !price) return 403;
 		if (sub === null && typeof orderId === "string" && hexId.test(orderId)) {
-			const [match] = this.sql.exec<Order>("SELECT * FROM orders WHERE id=? AND txn=? AND price=? AND state='pending'",
-				orderId, txn, priceId).toArray();
-			return match && this.available(cfg, match).includes(price.tier) ? 200 : 403;
+			const match = () => {
+				const [order] = this.sql.exec<Order>("SELECT * FROM orders WHERE id=? AND txn=? AND price=? AND state='pending'",
+					orderId, txn, priceId).toArray();
+				return !!order && this.available(cfg, order).includes(price.tier);
+			};
+			return match() ? 200 : 403;
 		}
 		if (!paddleId(sub, "sub")) return 403;
-		const order = this.sql.exec<Order>("SELECT * FROM orders WHERE sub=? AND currentPrice=? AND state!='canceled'", sub, priceId).toArray()[0];
+		const order = this.sql.exec<Order>(`SELECT * FROM orders WHERE sub=? AND state!='canceled' AND
+			(currentPrice=? OR EXISTS (SELECT 1 FROM renewal_changes_v1 WHERE orderId=orders.id AND target=?))`,
+			sub, priceId, priceId).toArray()[0];
 		if (!order || (orderId != null && order.id !== orderId)) return 403;
 		return await maintenance(cfg, txn, order, price) ? 200 : 403;
 	}
 
 	queue(event: Event) {
-		const order = this.sql.exec<Order>("SELECT * FROM orders WHERE (txn=? OR sub=?) AND state!='canceled'",
-			event.transaction, event.subscription).toArray()[0];
+		const order = this.sql.exec<Order>(`SELECT * FROM orders WHERE state!='canceled' AND
+			(txn=? OR sub=?)`, event.transaction, event.subscription).toArray()[0];
 		if (!order) return false; // 같은 판매자 계정의 다른 제품과 미등록 거래
 		return this.storage.transactionSync(() => {
 			if (!this.sql.exec("INSERT OR IGNORE INTO signals VALUES(?)", event.id).rowsWritten) return false;
@@ -265,6 +390,7 @@ export class Orders {
 			this.sql.exec("UPDATE orders SET generation=generation+1,due=0,state=CASE WHEN ? THEN 'payment-seen' ELSE state END WHERE id=?",
 				paid ? 1 : 0, order.id);
 			if (event.adverse && order.sub) this.sql.exec("UPDATE subscriptions SET ends=0 WHERE id=?", order.sub);
+			if (event.subscription === order.sub) this.sql.exec("UPDATE renewal_changes_v1 SET confirmed=0 WHERE orderId=?", order.id);
 			return true;
 		});
 	}
@@ -277,16 +403,22 @@ export class Orders {
 		// Sending PATCH is a one-way fence. A stale ready GET after a lost
 		// PATCH response neither opens checkout nor authorizes a new PATCH.
 		const unsettled = !result.sub && result.state !== "canceled";
-		const state = !result.sub && order.state === "payment-seen" ? "payment-seen"
+		const effectiveState = !result.sub && order.state === "payment-seen" ? "payment-seen"
 			: unsettled && result.state !== "payment-seen" && (order.state === "discard-checking" || order.state === "discarding")
 				? order.state : result.state;
-		const due = state === "pending" ? Math.min(order.created + draftLifetime, Date.now() + 5 * min)
-			: state === "active" ? Math.min(horizon, Date.now() + 6 * 60 * min)
+		const state = result.pastDue ? "past_due" : result.noRenewal ? "no_renewal" :
+			effectiveState === "active" ? result.upgradable ? "renewable" : "restricted" : effectiveState;
+		const due = !result.renewalEnded && this.renewal(order) ? Date.now() + 5 * min :
+			state === "pending" ? Math.min(order.created + draftLifetime, Date.now() + 5 * min)
+			: effectiveState === "active" ? Math.min(horizon, Date.now() + 6 * 60 * min)
 			: Date.now() + (["discard-checking", "discarding", "processing", "payment-seen"].includes(state) ? 5 : 30) * min;
 		this.storage.transactionSync(() => {
 			if (!this.sql.exec(`UPDATE orders SET state=?,sub=?,customer=?,currentPrice=?,due=? WHERE id=?
 				AND generation=? AND state!='canceled'`, state, sub, result.customer ?? order.customer, sku,
 				Math.max(due, Date.now() + min), order.id, order.generation).rowsWritten) return;
+			if (result.renewalEnded) this.sql.exec("DELETE FROM renewal_changes_v1 WHERE orderId=?", order.id);
+			else if (this.renewal(order)) this.sql.exec("UPDATE renewal_changes_v1 SET confirmed=? WHERE orderId=?",
+				result.renewalConfirmed ? 1 : 0, order.id);
 			if (sub) this.sql.exec(`INSERT INTO subscriptions(id,owner,sku,revision,ends) VALUES (?,?,?,?,?)
 				ON CONFLICT(id) DO UPDATE SET sku=excluded.sku,revision=excluded.revision,ends=excluded.ends
 				WHERE subscriptions.owner=excluded.owner AND subscriptions.revision<excluded.revision`,
@@ -299,6 +431,7 @@ export class Orders {
 		if (!cfg) return;
 		// 가격 검증 도중 중단된 주문만 정리한다. issuing은 응답이 없어도 Paddle 주문이 존재할 수 있다.
 		this.sql.exec("DELETE FROM orders WHERE state='creating' AND due<?", Date.now());
+		this.sql.exec("DELETE FROM renewal_quotes_v1 WHERE expires<=?", Date.now());
 		const batch = this.sql.exec<Order>(`SELECT * FROM orders WHERE state NOT IN ('canceled','creating','issuing')
 			AND due<=? ORDER BY due LIMIT 6`, Date.now()).toArray();
 		for (const order of batch) {
@@ -320,7 +453,7 @@ export class Orders {
 				}
 			}
 			try {
-				this.materialize(order, await reconcile(cfg, order));
+				this.materialize(order, await this.reconfirm(cfg, order));
 			} catch {
 				// 외부 응답이나 키를 기록하지 않는다. 일시 장애에는 예약된 재시도를 남기고 만료는 연장하지 않는다.
 			}

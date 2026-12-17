@@ -9,6 +9,7 @@ export interface Config {
 	PPT_PADDLE_WEBHOOK_SECRET?: string;
 	PPT_PORTAL_ID?: string;
 	PPT_CHECKOUT_ENABLED?: string;
+	PPT_UPGRADES_ENABLED?: string;
 	PPT_ADMISSION_MODE?: string;
 	PPT_PROMISED_BYTES_LIMIT?: string;
 	PPT_SUBJECT_PEPPER?: string;

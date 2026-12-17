@@ -3200,7 +3200,7 @@ textarea.field { height: auto; padding: 8px 10px; line-height: 1.5; resize: vert
 .settings .decko-account .note { color: var(--dim); white-space: normal; overflow-wrap: anywhere; }
 .settings .account-identity { padding: 6px 0 18px; gap: 14px; }
 .settings .account-identity b { letter-spacing: -0.01em; }
-.settings .account-title, .settings .account-action, .settings .account-local {
+.settings .account-title, .settings .account-action, .settings .account-local, .settings .account-quote > div {
 	display: flex; flex-wrap: wrap; gap: 8px 12px; align-items: center;
 }
 .settings .account-title { justify-content: space-between; min-height: 28px; margin: 15px 0 6px; }
@@ -3209,7 +3209,15 @@ textarea.field { height: auto; padding: 8px 10px; line-height: 1.5; resize: vert
 .settings .account-title h4:focus-visible { text-decoration: underline; text-underline-offset: 4px; }
 .settings .account-action { justify-content: flex-end; margin-top: 12px; }
 .settings .account-action > .note { flex: 1 1 180px; line-height: 1.5; text-wrap: pretty; word-break: keep-all; }
+.settings .account-quote strong { font-weight: 500; }
+.settings .account-quote strong span { font-size: 17px; letter-spacing: -0.025em; font-weight: 690; }
+.settings .account-quote:focus { outline: none; }
+.settings .account-quote:focus-visible { outline: 2px solid var(--accent); }
+.settings .account-quote .account-action { border-top: 1px solid var(--hair); padding-top: 11px; }
 .settings .account-local > span:first-child { flex-shrink: 0; }
+.settings .account-quote { padding: 12px 14px; margin-top: 10px; background: var(--raise); border-radius: var(--r-float); font-variant-numeric: tabular-nums; }
+.settings .account-quote > div:not(.account-action) { justify-content: space-between; }
+.settings .account-quote > .note { margin-top: 3px; }
 .settings .decko-account .cloud-usage { padding: 4px 0; gap: 6px; }
 .settings .decko-account .cloud-usage > div { flex-wrap: wrap; gap: 6px; }
 .settings .decko-account .cloud-message:empty { display: none; }

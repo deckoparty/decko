@@ -27,34 +27,54 @@ export function paddle(config = sandbox()) {
 		unit_price: { amount: offers.get(sku), currency_code: "KRW" }, quantity: { minimum: 1, maximum: 1 },
 		billing_cycle: cycle, unit_price_overrides: [],
 	});
-	const item = sku => ({ price: price(sku), quantity: 1, status: "active" });
+	const item = sku => ({ price: price(sku), quantity: 1, status: "active", recurring: true });
 	const draftTotals = sku => ({ totals: {
 		currency_code: "KRW", subtotal: String(Math.round(Number(offers.get(sku)) / 1.1)),
 		tax: String(Number(offers.get(sku)) - Math.round(Number(offers.get(sku)) / 1.1)),
 		total: offers.get(sku), grand_total: offers.get(sku), discount: "0", credit: "0",
 	} });
-	const details = sku => ({ details: { totals: { currency_code: "KRW", grand_total: offers.get(sku), balance: "0" } },
+	const details = sku => ({ details: { totals: { ...draftTotals(sku).totals, credit_to_balance: "0", balance: "0" } },
 		payments: [{ status: "captured", amount: offers.get(sku) }] });
 	const customer = fake("ctm"), sub = fake("sub"), maintenance = fake("txn");
 	let txn = fake("txn");
 	const created = iso(-120000);
+	// Preview the full new monthly fee, with zero charge or credit now.
+	const totals = value => ({ total: String(value), balance: String(value), grand_total: String(value),
+		currency_code: "KRW", discount: "0", credit: "0", credit_to_balance: "0" });
+	const refusalStatus = code => code === "subscription_locked_renewal" ? 409 : 400;
 	const remote = {
 		config, txn, sub, customer, maintenance, price, created, calls: [], requests: [], history: [], changes: [],
+		previews: [], updates: [], changesById: new Map(), receipts: new Map(),
+		preview(target) {
+			const amount = Number(offers.get(target)), period = remote.subscription.current_billing_period;
+			const next = { starts_at: period.ends_at, ends_at: new Date(Date.parse(period.ends_at) + 30 * 86400000).toISOString() };
+			const monthly = bill => ({ totals: totals(amount), line_items: [{ price_id: target, quantity: 1,
+				product: { id: config.PPT_PRODUCT_ID }, totals: { total: String(amount), discount: "0" },
+				proration: { rate: "1", billing_period: bill } }] });
+			const { id: _id, ...subPreview } = structuredClone(remote.subscription);
+			return { ...subPreview, items: [item(target)], immediate_transaction: null, update_summary: null,
+				next_transaction: { billing_period: next, adjustments: [], details: monthly(next) },
+				recurring_transaction_details: monthly(period) };
+		},
 		pay() {
 			const sku = remote.first.items[0].price.id;
 			Object.assign(remote.first, { status: "completed", customer_id: customer, subscription_id: sub, billed_at: created, ...details(sku) });
 			remote.subscription = { id: sub, customer_id: customer, status: "active", billing_cycle: cycle, items: [item(sku)],
 				first_billed_at: created, currency_code: "KRW", collection_mode: "automatic",
+				custom_data: structuredClone(remote.first.custom_data), scheduled_change: null, discount: null, paused_at: null, canceled_at: null,
 				current_billing_period: { starts_at: created, ends_at: iso(28 * 86400000) } };
+			remote.subscription.next_billed_at = remote.subscription.current_billing_period.ends_at;
 		},
-		renew(sku) {
-			const period = { starts_at: iso(-1000), ends_at: iso(30 * 86400000) };
+		renew(sku, period = { starts_at: iso(-1000), ends_at: iso(30 * 86400000) }) {
 			remote.subscription.first_billed_at = iso(-31 * 86400000);
 			remote.first.billed_at = remote.subscription.first_billed_at;
 			remote.subscription.items = [item(sku)];
 			remote.subscription.current_billing_period = period;
+			remote.subscription.next_billed_at = period.ends_at;
 			remote.history = [{ ...remote.first, id: fake("txn"), origin: "subscription_recurring", items: [item(sku)],
 				billing_period: period, ...details(sku) }];
+			remote.history[0].payments[0].captured_at = iso(0);
+			return remote.history[0];
 		},
 		signal(type = "transaction.completed", data = { id: txn, subscription_id: sub }, offset = 0) {
 			const stamp = Math.floor(Date.now() / 1000) + offset;
@@ -100,9 +120,39 @@ export function paddle(config = sandbox()) {
 				...remote.first, id: maintenance, status: "ready", origin: "subscription_payment_method_change",
 				customer_id: remote.wrongCustomer ?? customer,
 			});
-			if (path === "/subscriptions/" + sub) return reply(remote.subscription);
-			if (path === "/transactions" && url.searchParams.get("subscription_id") === sub) return reply(remote.history);
-			if (path === "/adjustments" && url.searchParams.get("transaction_id")) return reply(remote.changes);
+			if (req.method === "PATCH" && (path === "/subscriptions/" + sub || path === "/subscriptions/" + sub + "/preview")) {
+				const body = await req.json(), target = body.items[0].price_id;
+				assert.deepEqual(body, { items: [{ price_id: target, quantity: 1 }],
+					proration_billing_mode: "do_not_bill" });
+				if (path.endsWith("/preview")) {
+					const preview = remote.preview(target);
+					remote.previews.push(body);
+					if (remote.onPreview) await remote.onPreview(preview);
+					return reply(preview);
+				}
+				remote.updates.push(body);
+				if (remote.onUpdate) await remote.onUpdate();
+				if (remote.refusal) {
+					const { status, code, type } = typeof remote.refusal === "string"
+						? { status: refusalStatus(remote.refusal), code: remote.refusal, type: "request_error" } : remote.refusal;
+					return Response.json({ error: { type, code } }, { status });
+				}
+				assert.ok(!remote.pendingReceipt, "the change itself must never create a transaction");
+				remote.subscription.items = [item(target)];
+				if (remote.uncertain) return new Response(null, { status: 503 });
+				return reply(remote.subscription);
+			}
+			if (path === "/subscriptions/" + sub && req.method === "GET") return reply(remote.subscription);
+			if (req.method === "GET" && path.startsWith("/transactions/")) {
+				const tx = path.slice("/transactions/".length);
+				const receipt = remote.history.find(row => row.id === tx) ?? remote.receipts.get(tx);
+				if (remote.onReceipt) await remote.onReceipt(tx);
+				return receipt ? reply(receipt) : new Response(null, { status: 404 });
+			}
+			if (path === "/transactions" && url.searchParams.get("subscription_id") === sub)
+				return Response.json({ data: remote.history, meta: { pagination: { has_more: remote.historyHasMore ?? false } } });
+			if (path === "/adjustments" && url.searchParams.get("transaction_id"))
+				return reply(remote.changesById.get(url.searchParams.get("transaction_id")) ?? remote.changes);
 			throw Error("미등록 테스트 경로");
 		},
 	};
