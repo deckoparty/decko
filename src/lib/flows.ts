@@ -1,6 +1,7 @@
 // 프로젝트를 들이는 길 — 새로 만들기 · 가져오기(PPTX · PDF · HTML · 문서 · .decko) · 폴더나 .deckob 열기. 처음 화면과 끌어 놓기가 함께 쓴다.
 // 2026.12.02 : 가져오기를 PPTX 밖으로 넓혔다 (importAny). PPTX 와 Decko 가 내보낸 HTML 은 슬라이드를 그대로 옮기고,
 //   PDF · 그 밖의 HTML · 문서는 새 덱의 첫 요청에 붙여 엔진이 편집할 수 있는 슬라이드로 다시 짓는다.
+import { feature } from "./productSignals";
 import { create } from "zustand";
 import { api, join } from "./api";
 import { useAttach } from "./attach";
@@ -49,6 +50,7 @@ export async function startNew(brief: string, template?: string, name?: string, 
 	const title = opts.title?.trim() ? titleOf(opts.title) : name ? titleOf(name) : "";
 	const dir = await freeDir(title || (staged.length ? titleOf(staged[0].name.replace(/\.[a-z0-9]+$/i, "")) : tNow("untitled")));
 	await createDeck(dir, title, s, template, { size: opts.size, target: opts.target });
+	feature("create");
 	fileInto(into, dir);
 	await useDeck.getState().openProject(dir);
 	const files = staged.length ? await useAttach.getState().flush() : [];
