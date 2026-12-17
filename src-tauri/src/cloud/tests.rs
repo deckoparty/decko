@@ -69,11 +69,12 @@ async fn server(State(store): State<Backing>, headers: HeaderMap, method: Method
 	}
 	let acct = digest(if token == "Bearer other" { b"other" } else { b"first" });
 	if uri.path() == "/v1/session" {
-		let active = token != "Bearer paused";
+		let active = token != "Bearer paused" && token != "Bearer pending";
 		let quota: u64 = if active { 10_000_000_000 } else { 0 };
 		let tier = active.then_some("10gb");
 		return Json(json!({"accountId":acct,"canWrite":active,"usedBytes":0,"quotaBytes":quota,
-			"billing":{"tier":tier,"checkoutEnabled":!active,"manageEnabled":active}})).into_response();
+			"billing":{"tier":tier,"checkoutEnabled":!active,"manageEnabled":active,
+				"availableTiers":(token=="Bearer pending").then_some(vec!["50gb"])}})).into_response();
 	}
 	assert_eq!(headers["x-decko-account"].to_str().unwrap(), acct);
 	let mut db = store.lock().unwrap();
@@ -335,6 +336,18 @@ async fn billing_binds_the_verified_scope_and_does_not_grant_access() {
 	assert!(paid.billing_url(&paid.scope(), None).await.unwrap().starts_with("https://customer-portal.paddle.com/"));
 	assert_eq!(paid.plan().billing.tier, Some(Tier::Ten));
 	assert_eq!(paid.plan().quota_bytes, 10_000_000_000);
+}
+
+#[tokio::test]
+async fn legacy_membership_resumes_only_the_unpaid_tier() {
+	use super::http::Tier;
+	let (url, _) = fake().await;
+	let pending = Api::fixture(url, "pending".into()).await.unwrap();
+	assert_eq!(pending.plan().billing.pending_tier, None);
+	assert_eq!(pending.plan().billing.available_tiers, Some(vec![Tier::Fifty]));
+	assert_eq!(pending.billing_url(&pending.scope(), Some(Tier::Ten)).await, Err("billing_capacity"));
+	assert!(pending.billing_url(&pending.scope(), Some(Tier::Fifty)).await.unwrap().starts_with("https://decko.party/checkout/?_ptxn="));
+	assert_eq!(pending.plan().quota_bytes, 0);
 }
 
 #[test]

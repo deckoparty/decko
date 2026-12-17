@@ -46,6 +46,8 @@ pub struct Billing {
 	pub manage_enabled: bool,
 	#[serde(default, skip_serializing_if = "Option::is_none")]
 	pub available_tiers: Option<Vec<Tier>>,
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub pending_tier: Option<Tier>,
 	// Display only; authorization still uses the ledger-backed tier and can_write.
 	#[serde(default, skip_serializing_if = "Option::is_none")]
 	pub paid_until: Option<String>,

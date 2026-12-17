@@ -6,13 +6,20 @@ import { notifyPptUsageAccountChanged } from "./PptUsage";
 type Phase = "checking" | "ready" | "browser" | "unknown" | "leaving";
 
 // This row is optional. Loading status must never hold up opening or editing a deck.
-export function PartyAccount() {
+export type Session = "loading" | "unknown" | "signed-out" | "signed-in";
+export function PartyAccount({ onSession, locked }: { onSession?: (state: Session) => void; locked?: boolean }) {
 	const t = useT();
 	const [phase, setPhase] = useState<Phase>("checking");
 	const [profile, setProfile] = useState<PartyStatus>();
 	const [notice, setNotice] = useState<Key>();
 	const waiting = useRef(false);
 	const request = useRef(0);
+
+	// Verify identity before loading any subscription or cloud metadata.
+	useEffect(() => {
+		onSession?.(phase === "ready" ? profile?.account ? "signed-in" : "signed-out" :
+			phase === "unknown" ? "unknown" : "loading");
+	}, [onSession, phase, profile]);
 
 	async function check() {
 		const id = ++request.current;
@@ -85,7 +92,7 @@ export function PartyAccount() {
 			</span>
 			{phase === "browser" && <button className="ghost" onClick={() => void api.partyCancel().catch(() => setNotice("partyError"))}>{t("cancel")}</button>}
 			{phase === "unknown" && <button className="ghost" onClick={check}>{t("partyRetry")}</button>}
-			{(signed || phase === "unknown") && <button className="ghost" onClick={signOut}>{t("partySignOut")}</button>}
+			{(signed || phase === "unknown") && <button className="ghost" disabled={locked} onClick={signOut}>{t("partySignOut")}</button>}
 			{!signed && phase === "ready" && <button className="ghost" onClick={signIn}>{t("partySignIn")}</button>}
 		</>
 	);

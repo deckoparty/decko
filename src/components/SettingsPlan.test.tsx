@@ -10,6 +10,15 @@ import Settings from "./Settings";
 
 vi.mock("../lib/samples", async (orig) => ({ ...await orig<typeof import("../lib/samples")>(), SAMPLES: [] }));
 const flags = vi.hoisted(() => ({ cloudReady: true, remote: false }));
+let closed: (() => void) | undefined;
+vi.mock("@tauri-apps/api/webviewWindow", () => ({
+	getCurrentWebviewWindow: () => ({
+		listen: async (name: string, listener: () => void) => {
+			if (name === "decko-checkout-closed") closed = listener;
+			return () => { closed = undefined; };
+		},
+	}),
+}));
 vi.mock("../lib/cloudFeature", () => ({ cloudFeatureEnabled: () => flags.cloudReady }));
 vi.mock("../lib/transport", async (orig) => ({
 	...await orig<typeof import("../lib/transport")>(),
@@ -34,6 +43,9 @@ beforeEach(() => {
 	flags.cloudReady = true;
 	flags.remote = false;
 	useSettings.setState({ s: { ...initial, lang: "ko", library: "/library", plan: { pro: true, until: Date.now() + 86400000 } } });
+	vi.spyOn(api, "partyStatus").mockResolvedValue({ account: "a12345", persistent: true });
+	vi.spyOn(api, "cloudStatus").mockResolvedValue({ configured: true, link: null });
+	vi.spyOn(api, "cloudLibrary").mockResolvedValue({ ...active, decks: [] });
 	vi.spyOn(api, "cloudPlan").mockResolvedValue(free);
 	vi.spyOn(api, "cloudBilling").mockResolvedValue(undefined);
 	host = document.createElement("div");
@@ -46,6 +58,7 @@ afterEach(() => {
 	host.remove();
 	useSettings.setState({ s: initial });
 	useDeck.setState({ openProject: originalOpen });
+	vi.useRealTimers();
 	vi.restoreAllMocks();
 	vi.unstubAllGlobals();
 });
@@ -60,8 +73,8 @@ describe("offline Plans menu", () => {
 		flags.cloudReady = false;
 		await act(async () => root.render(<Settings onClose={() => {}} />));
 		expect(button("클라우드")).toBeUndefined();
-		await click("요금제");
-		expect(button("요금제").getAttribute("aria-current")).toBe("page");
+		await click("Decko 계정");
+		expect(button("Decko 계정").getAttribute("aria-current")).toBe("page");
 		expect(host.textContent).toContain("판매 준비 중");
 		expect(host.textContent).toContain("로그인 없이 원하는 만큼");
 		expect([...host.querySelectorAll("ul.cloud-tier-preview li")].map(li => li.textContent)).toEqual([
@@ -75,7 +88,7 @@ describe("offline Plans menu", () => {
 		flags.cloudReady = false;
 		useSettings.setState({ s: { ...initial, lang: "en" } });
 		await render();
-		expect(button("Plans")).toBeDefined();
+		expect(button("Decko account")).toBeDefined();
 		expect(host.textContent).toContain("Coming soon");
 		expect(host.textContent).toContain("10 GB₩2,900 / month");
 		expect(host.querySelector(".cloud-plan button, .cloud-plan a")).toBeNull();
@@ -85,6 +98,7 @@ describe("offline Plans menu", () => {
 	it("leaves remote collaboration windows on their existing non-billing tabs", async () => {
 		flags.remote = true;
 		await render();
+		expect(button("Decko 계정")).toBeUndefined();
 		expect(button("요금제")).toBeUndefined();
 		expect(button("클라우드")).toBeUndefined();
 		expect(host.querySelector(".pane h3")?.textContent).toBe("일반");
@@ -99,11 +113,19 @@ describe("Decko Cloud monthly subscriptions", () => {
 		for (const text of ["이 기기의 덱", "무료", "10 GB월 2,900원", "50 GB월 5,900원", "100 GB월 9,900원", "a12345"])
 			expect(host.textContent).toContain(text);
 		expect(host.textContent).not.toMatch(/연간|동기화 설정|구독 관리|3개/);
-		expect(host.textContent).toContain("계정 전체 저장량");
-		expect(host.textContent).toContain("파일 하나는 16 MiB");
-		expect(host.textContent).toContain("원본 PPTX, Git 기록, 대화는 동기화하지 않습니다.");
-		expect(host.querySelector(".cloud-caption")?.nextElementSibling?.textContent).toContain("이전 클라우드 버전");
 		expect(api.cloudBilling).not.toHaveBeenCalled();
+	});
+	it.each([
+		["ko", "동기화 한도: 파일당 16 MiB · 덱당 1 GB", "계정 전체 저장량에 이전 버전도 포함됩니다.", "원본 PPTX, Git 기록, 대화는 동기화하지 않습니다."],
+		["en", "Sync limits: 16 MiB per file · 1 GB per deck", "Previous versions count toward your account storage.", "Original PPTX files, Git history, and chats do not sync."],
+	] as const)("shows the sync limits without a collapsed control (%s)", async (lang, limits, storage, scope) => {
+		useSettings.setState({ s: { ...useSettings.getState().s, lang } });
+		await render();
+		const section = host.querySelector(".account-sync")!;
+		expect(section.querySelector("details, summary, [aria-expanded]")).toBeNull();
+		expect(section.querySelector(".sync-facts")?.textContent).toContain(limits);
+		expect(section.querySelector(".sync-facts")?.textContent).toContain(storage);
+		expect(section.querySelector(".sync-facts")?.textContent).toContain(scope);
 	});
 	it.each([
 		["paused", undefined],
@@ -130,7 +152,8 @@ describe("Decko Cloud monthly subscriptions", () => {
 		await render();
 		const tiers = host.querySelectorAll<HTMLButtonElement>(".cloud-tiers button");
 		expect([...tiers].map((b) => b.disabled)).toEqual([true, false, true]);
-		expect(host.textContent).toContain("신규 구독 마감");
+		expect(host.textContent).not.toContain("신규 구독 마감");
+		expect(host.textContent).toContain("100 GB월 9,900원");
 		await click("50 GB 구독하기");
 		expect(api.cloudBilling).toHaveBeenCalledExactlyOnceWith(free.scope, "50gb");
 	});
@@ -142,7 +165,7 @@ describe("Decko Cloud monthly subscriptions", () => {
 		await act(async () => { buy.click(); buy.click(); });
 		expect(api.cloudBilling).toHaveBeenCalledExactlyOnceWith(free.scope, "50gb");
 		await click("다시 확인");
-		expect(host.textContent).toContain("구독 확인 대기 중");
+		expect(host.textContent).toContain("50 GB 결제 대기");
 		expect(host.querySelector("meter")).toBeNull();
 		vi.mocked(api.cloudPlan).mockResolvedValue(active);
 		await act(async () => { window.dispatchEvent(new Event("focus")); });
@@ -164,7 +187,7 @@ describe("Decko Cloud monthly subscriptions", () => {
 		vi.mocked(api.cloudPlan).mockResolvedValue({ ...active, billing: { ...active.billing, paidUntil } });
 		await render();
 		expect(host.querySelector("time")?.dateTime).toBe(paidUntil);
-		expect(host.textContent).toContain("결제 확인된 이용 기한");
+		expect(host.textContent).toContain("이용 기한");
 		expect(host.textContent).not.toMatch(/다음 결제일|삭제 예정/);
 	});
 	it("retains read access guidance and opens only an authorized subscription portal", async () => {
@@ -192,7 +215,7 @@ describe("Decko Cloud monthly subscriptions", () => {
 		await click("10 GB 구독하기");
 		expect(host.textContent).toContain("처리 중인 구독");
 		expect(host.textContent).not.toContain("구독하기");
-		await click("결제창을 닫았어요");
+		await click("다시 확인");
 		expect(button("10 GB 구독하기")).toBeDefined();
 	});
 	it("creates fourth and fifth decks and imports both local package kinds offline without an entitlement", async () => {
@@ -215,5 +238,158 @@ describe("Decko Cloud monthly subscriptions", () => {
 		expect(library).not.toHaveBeenCalled();
 		expect(api.cloudPlan).not.toHaveBeenCalled();
 		expect(api.cloudBilling).not.toHaveBeenCalled();
+	});
+});
+
+const until = "2099-01-31T12:30:00.000Z";
+const draft: CloudPlan = { ...free, billing: { ...free.billing, availableTiers: ["10gb"], pendingTier: "10gb" } };
+const ten: CloudPlan = { ...active, quotaBytes: 10e9, billing: { ...active.billing, tier: "10gb" } };
+describe("one Decko account tab", () => {
+	it("keeps login out of General and focuses the old cloud destination without duplicating storage", async () => {
+		vi.mocked(api.cloudPlan).mockResolvedValue(active);
+		await act(async () => root.render(<Settings onClose={() => {}} />));
+		expect(host.textContent).not.toMatch(/decko\.party|로그아웃/);
+		expect(api.partyStatus).not.toHaveBeenCalled();
+		await act(async () => root.render(<Settings key="link" tab="cloud" onClose={() => {}} />));
+		expect(button("Decko 계정").getAttribute("aria-current")).toBe("page");
+		expect(host.querySelectorAll("nav button.on")).toHaveLength(1);
+		expect(button("클라우드")).toBeUndefined();
+		expect(button("요금제")).toBeUndefined();
+		expect(document.activeElement?.textContent).toBe("클라우드 동기화");
+		expect(host.querySelectorAll("meter")).toHaveLength(1);
+		expect(api.cloudLibrary).toHaveBeenCalledTimes(1);
+	});
+	it("shows plans before login, then checks the account; logout removes the private list", async () => {
+		vi.mocked(api.partyStatus).mockResolvedValue({ account: null, persistent: false });
+		vi.spyOn(api, "partySignIn").mockResolvedValue({ account: "a12345", persistent: true });
+		vi.spyOn(api, "partySignOut").mockResolvedValue();
+		vi.spyOn(api, "pptUsagePing").mockResolvedValue();
+		vi.mocked(api.cloudPlan).mockResolvedValue(active);
+		vi.mocked(api.cloudLibrary).mockResolvedValue({ ...active, decks: [{ title: "demo deck", revision: 1, deckId: "x", updatedAt: until }] });
+		await render();
+		expect(document.activeElement?.textContent).toBe("요금제");
+		expect(host.textContent).toContain("50 GB월 5,900원");
+		expect(api.cloudPlan).not.toHaveBeenCalled();
+		expect(api.cloudLibrary).not.toHaveBeenCalled();
+		await click("로그인");
+		expect(host.textContent).toContain("demo deck");
+		await click("로그아웃");
+		expect(host.textContent).not.toMatch(/a12345|demo deck|구독 관리|구독하기/);
+		expect(api.cloudBilling).not.toHaveBeenCalled();
+	});
+	it("does not display cloud decks for a different subject", async () => {
+		vi.mocked(api.cloudPlan).mockResolvedValue(active);
+		vi.mocked(api.cloudLibrary).mockResolvedValue({ ...active, scope: "other", decks: [{ title: "foreign", revision: 1, deckId: "z", updatedAt: until }] });
+		await render();
+		expect(host.textContent).not.toContain("foreign");
+		expect(host.textContent).toContain("다른 계정");
+	});
+});
+
+describe("resume a draft, never grant on close", () => {
+	it("reopens the original order after closing and allows only explicit browser fallback", async () => {
+		vi.mocked(api.cloudPlan).mockResolvedValue(draft);
+		await render();
+		expect(host.textContent).not.toContain("신규 구독 마감");
+		expect(button("결제 다시 열기")).toBeDefined();
+		await click("결제 다시 열기");
+		expect(api.cloudBilling).toHaveBeenCalledExactlyOnceWith(free.scope, "10gb");
+		const previous = vi.mocked(api.cloudPlan).mock.calls.length;
+		await act(async () => closed?.());
+		expect(api.cloudPlan).toHaveBeenCalledTimes(previous + 1);
+		expect(host.querySelector("meter")).toBeNull();
+		await click("브라우저에서 열기");
+		expect(api.cloudBilling).toHaveBeenLastCalledWith(free.scope, "10gb", true);
+		vi.mocked(api.cloudPlan).mockResolvedValue(ten);
+		await act(async () => closed?.());
+		expect(host.textContent).toContain("5 GB / 10 GB");
+		expect(button("결제 다시 열기")).toBeUndefined();
+		expect(api.cloudBilling).toHaveBeenCalledTimes(2);
+	});
+	it("shows one recheck control next to the verified draft without a second pending footer", async () => {
+		vi.mocked(api.cloudPlan).mockResolvedValue(draft);
+		await render();
+		expect(host.querySelector(".account-pending [role=status]")?.textContent).toBe("10 GB 결제 대기");
+		expect(host.querySelector(".cloud-plan .cloud-message")).toBeNull();
+		expect([...host.querySelectorAll("button")].filter(b => b.textContent === "다시 확인")).toHaveLength(1);
+		await click("다시 확인");
+		expect(api.cloudBilling).not.toHaveBeenCalled();
+		expect(button("결제 다시 열기")).toBeDefined();
+	});
+	it("keeps the native retry and explicit browser option after a popup error", async () => {
+		vi.mocked(api.cloudBilling).mockRejectedValueOnce("checkout_window");
+		await render();
+		await click("10 GB 구독하기");
+		expect(host.textContent).toContain("결제창을 열 수 없어요");
+		expect(button("결제 다시 열기")).toBeDefined();
+		expect(api.cloudBilling).toHaveBeenCalledTimes(1);
+		await click("브라우저에서 열기");
+		expect(api.cloudBilling).toHaveBeenLastCalledWith(free.scope, "10gb", true);
+	});
+	it("discovers the verified draft after a native window failure without offering a new charge", async () => {
+		vi.mocked(api.cloudBilling).mockRejectedValueOnce("checkout_window");
+		await render();
+		vi.mocked(api.cloudPlan).mockResolvedValue(draft);
+		await click("10 GB 구독하기");
+		expect(button("결제 다시 열기")).toBeDefined();
+		expect(button("미결제 주문 취소")).toBeUndefined();
+		expect(host.querySelectorAll<HTMLButtonElement>(".cloud-tiers button")[1].disabled).toBe(true);
+		expect(api.cloudBilling).toHaveBeenCalledTimes(1);
+	});
+	it("resumes with the current production API, which reports just the allowed tier", async () => {
+		await render();
+		const legacy = { ...draft, billing: { ...draft.billing, pendingTier: undefined } };
+		vi.mocked(api.cloudPlan).mockResolvedValue(legacy);
+		await click("10 GB 구독하기");
+		expect(host.textContent).toContain("10 GB 결제 대기");
+		await act(async () => closed?.());
+		await click("결제 다시 열기");
+		expect(api.cloudBilling).toHaveBeenCalledTimes(2);
+		expect(api.cloudBilling).toHaveBeenLastCalledWith(free.scope, "10gb");
+		expect(host.textContent).not.toMatch(/신규 구독 마감|차액 확인|미결제 주문 취소/);
+	});
+	it("does not recommend another payment on popup failure if a different device paid", async () => {
+		vi.mocked(api.cloudBilling).mockRejectedValueOnce("checkout_window");
+		await render();
+		vi.mocked(api.cloudPlan).mockResolvedValue(ten);
+		await click("10 GB 구독하기");
+		expect(host.textContent).toContain("5 GB / 10 GB");
+		expect(host.textContent).not.toMatch(/결제 다시 열기|결제창을 열 수 없어요|구독하기/);
+		expect(api.cloudBilling).toHaveBeenCalledTimes(1);
+	});
+});
+
+describe("account recovery when requests race", () => {
+	it("checks again when X arrives during an older session request", async () => {
+		let resolve!: (result: CloudPlan) => void;
+		vi.mocked(api.cloudPlan).mockReturnValueOnce(new Promise<CloudPlan>((done) => { resolve = done; })).mockResolvedValue(ten);
+		await render();
+		await act(async () => closed?.());
+		await act(async () => resolve(draft));
+		expect(api.cloudPlan).toHaveBeenCalledTimes(2);
+		expect(host.textContent).toContain("5 GB / 10 GB");
+		expect(host.textContent).not.toContain("결제 다시 열기");
+	});
+	it("allows disconnecting a linked deck offline without revealing the previous account's cloud list", async () => {
+		const original = useDeck.getState().dir;
+		try {
+			useDeck.setState({ dir: "/tmp/fixture" });
+			vi.mocked(api.partyStatus).mockRejectedValue("offline");
+			vi.mocked(api.cloudStatus).mockResolvedValue({ configured: true, link: { scope: "prev", revision: 2, deckId: "demo" } });
+			const disconnect = vi.spyOn(api, "cloudDisconnect").mockResolvedValue();
+			await render();
+			await click("연결 끊기");
+			expect(disconnect).toHaveBeenCalledExactlyOnceWith("/tmp/fixture");
+			expect(api.cloudLibrary).not.toHaveBeenCalled();
+			expect(api.cloudPlan).not.toHaveBeenCalled();
+		} finally { useDeck.setState({ dir: original }); }
+	});
+	it("recovers a temporarily unavailable order without guessing which tier is full", async () => {
+		vi.mocked(api.cloudPlan).mockResolvedValue({ ...free, billing: { ...free.billing, checkoutEnabled: false, availableTiers: [] } });
+		await render();
+		expect(host.textContent).not.toContain("신규 구독 마감");
+		vi.mocked(api.cloudPlan).mockResolvedValue(draft);
+		await click("다시 확인");
+		expect(button("결제 다시 열기")).toBeDefined();
 	});
 });

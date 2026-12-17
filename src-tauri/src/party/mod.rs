@@ -10,6 +10,7 @@ use tokio::sync::oneshot;
 
 #[derive(Default)]
 pub struct Party {
+	pub(crate) checkout: crate::cloud::checkout::Checkout,
 	revoked: tokio::sync::watch::Sender<()>,
 	operation: tokio::sync::Mutex<Option<String>>,
 	cancel: Mutex<Option<oneshot::Sender<()>>>,
@@ -31,6 +32,20 @@ fn local_account(account: &str) -> String {
 }
 
 impl Party {
+	pub(crate) fn billing_epoch(&self) -> tokio::sync::watch::Receiver<()> {
+		self.revoked.subscribe()
+	}
+
+	// The HTTP lease is cancellable, but creating/focusing a native window is
+	// synchronous. Don't let logout run between this last check and the handoff.
+	pub(crate) fn billing_handoff(
+		&self, epoch: &tokio::sync::watch::Receiver<()>, handoff: impl FnOnce() -> flow::Result<()>,
+	) -> flow::Result<()> {
+		let _session = self.operation.try_lock().map_err(|_| "busy")?;
+		if epoch.has_changed().unwrap_or(true) { return Err("unauthorized"); }
+		handoff()
+	}
+
 	// Native-only credential lease. Dropping every in-flight HTTP future on
 	// sign-out is as important as removing the persisted token.
 	pub(crate) fn lease(&self) -> flow::Result<(String, tokio::sync::watch::Receiver<()>)> {
@@ -145,6 +160,7 @@ pub async fn party_status(window: WebviewWindow, party: State<'_, Party>) -> flo
 	if account.is_none() {
 		party.clear_activity_scope();
 		party.revoked.send_replace(());
+		party.checkout.logout(&window);
 		*session = None;
 		forget()?;
 		return Ok(status(None, false));
@@ -198,6 +214,7 @@ pub async fn party_sign_out(window: WebviewWindow, party: State<'_, Party>) -> f
 	let mut session = party.operation.try_lock().map_err(|_| "busy")?;
 	party.clear_activity_scope();
 	party.revoked.send_replace(());
+	party.checkout.logout(&window);
 	let token = session.take().or_else(stored);
 	let removed = forget();
 	// Revoke even if this PC refused to remove the file. Never let a failed
@@ -214,6 +231,18 @@ pub async fn party_sign_out(window: WebviewWindow, party: State<'_, Party>) -> f
 #[cfg(test)]
 mod activity_scope_tests {
 	use super::*;
+	#[test]
+	fn no_handoff_during_or_after_sign_out() {
+		let party = Party::default();
+		let epoch = party.billing_epoch();
+		assert_eq!(party.billing_handoff(&epoch, || Ok(())), Ok(()));
+		let operation = party.operation.try_lock().unwrap();
+		assert_eq!(party.billing_handoff(&epoch, || panic!("signing out")), Err("busy"));
+		party.revoked.send_replace(());
+		drop(operation);
+		assert_eq!(party.billing_handoff(&epoch, || panic!("old login")), Err("unauthorized"));
+	}
+
 	#[tokio::test]
 	async fn choices_are_account_local_and_pending_choices_are_session_local() {
 		let party = Party::default();

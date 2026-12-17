@@ -600,12 +600,16 @@ mod acl_tests {
 		let deck = tauri::WebviewWindowBuilder::new(&app, "deck-1", Default::default()).build().unwrap();
 		let join = tauri::WebviewWindowBuilder::new(&app, "join-x", Default::default()).build().unwrap();
 		let audience = tauri::WebviewWindowBuilder::new(&app, "audience", Default::default()).build().unwrap();
+		let checkout = tauri::WebviewWindowBuilder::new(&app, "checkout-isolated", Default::default()).build().unwrap();
 		let local = if cfg!(windows) { "http://tauri.localhost/" } else { "tauri://localhost/" };
 		for cmd in ["runner_list", "cloud_plan", "cloud_billing", "party_status", "ppt_usage_ping", "ppt_usage_set", "ppt_usage_status"] {
 			assert!(get_ipc_response(&main, call(cmd, local)).is_ok(), "{cmd} main");
 			assert!(get_ipc_response(&deck, call(cmd, local)).is_ok(), "{cmd} deck");
 			assert!(get_ipc_response(&join, call(cmd, local)).is_err(), "{cmd} join");
 			assert!(get_ipc_response(&audience, call(cmd, local)).is_err(), "{cmd} audience");
+			for origin in [local, "https://decko.party/checkout/", "https://checkout.paddle.com/"] {
+				assert!(get_ipc_response(&checkout, call(cmd, origin)).is_err(), "{cmd} checkout {origin}");
+			}
 			assert!(get_ipc_response(&join, call(cmd, "http://abcdefghij0123456789.localhost:23456/")).is_err());
 			assert!(get_ipc_response(&main, call(cmd, "http://10.0.0.5:47815/")).is_err());
 		}
