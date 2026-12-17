@@ -2,30 +2,48 @@ import { getCurrentWebviewWindow } from "@tauri-apps/api/webviewWindow";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { api, type CloudLibrary, type CloudPlan, type CloudTier } from "../lib/api";
 
-type Job = "read" | "checkout" | "portal";
-type Pending = { kind: "checkout" | "portal" | "verify"; tier?: CloudTier };
+type Job = "read" | "checkout" | "portal" | "cancel";
+type ClosePhase = "checking" | "discarded" | "pending" | "failed" | "done";
+type NativeClose = { cancel?: Exclude<ClosePhase, "done"> };
+type Pending = { kind: "checkout" | "portal" | "verify"; tier?: CloudTier; native?: boolean };
 type Action = () => Promise<void>;
 
-// One native operation at a time. A close signal or app focus is only an
-// invitation to re-read the account, never proof of payment or cancellation.
+// Only the native app sends cancellation for a particular checkout on X.
+// All purchase buttons still depend on a fresh authenticated ledger read.
 export function useCloudBilling(enabled: boolean) {
 	const [info, setInfo] = useState<CloudPlan>();
 	const [pending, setPending] = useState<Pending>();
 	const [job, setJob] = useState<Job>();
 	const [error, setError] = useState("");
 	const [choice, setChoice] = useState<CloudTier>();
+	const [closePhase, setClosePhase] = useState<ClosePhase>();
 	const scope = useRef<string | undefined>(undefined);
 	const working = useRef(false);
 	const reread = useRef(false);
 	const generation = useRef(0);
+	const closeRevision = useRef(0);
 
 	const read = useCallback(async (id: number) => {
+		const closeAtRead = closeRevision.current;
 		const next = await api.cloudPlan();
 		if (generation.current !== id) return;
+		if (closeAtRead !== closeRevision.current) {
+			reread.current = true;
+			return; // A close changed state while this older request was in flight.
+		}
 		if (scope.current && next.scope !== scope.current) throw "account";
 		scope.current = next.scope;
 		const b = next.billing;
 		setInfo(next);
+		setClosePhase((close) => {
+			if (b.tier || b.manageEnabled) return undefined;
+			if (close === "checking") return close;
+			if (b.checkoutChecking) return "pending";
+			if (close === "discarded") return b.pendingTier ? undefined : "done";
+			if (close === "pending") return b.pendingTier ? "failed" : undefined;
+			if (close === "failed" && !b.pendingTier && b.checkoutEnabled) return undefined;
+			return close;
+		});
 		setPending((prev) => {
 			if (b.tier) return undefined;
 			if (b.pendingTier) return prev?.kind === "checkout" && prev.tier === b.pendingTier
@@ -52,7 +70,7 @@ export function useCloudBilling(enabled: boolean) {
 		try {
 			if (action) await action();
 			if (id !== generation.current) return;
-			if (kind === "read" || kind === "checkout" || reread.current) {
+			if (kind === "read" || kind === "checkout" || kind === "cancel" || reread.current) {
 				reread.current = false;
 				await read(id);
 			}
@@ -78,6 +96,10 @@ export function useCloudBilling(enabled: boolean) {
 				setInfo(undefined);
 				setPending(undefined);
 				setChoice(undefined);
+				setClosePhase(undefined);
+			} else if (kind === "cancel") {
+				setClosePhase("failed");
+				reread.current = true;
 			} else if (kind === "read") {
 				// Don't redraw a stale purchase button or advertise a free plan.
 				setInfo(undefined);
@@ -108,8 +130,21 @@ export function useCloudBilling(enabled: boolean) {
 		let live = true;
 		let remove: (() => void) | undefined;
 		try {
-			void getCurrentWebviewWindow().listen("decko-checkout-closed", () => {
-				if (live) void refresh();
+			void getCurrentWebviewWindow().listen<NativeClose>("decko-checkout-closed", (event) => {
+				if (!live) return;
+				const close = event?.payload?.cancel;
+				if (close === "checking" || close === "discarded" || close === "pending" || close === "failed") {
+					closeRevision.current++;
+					setClosePhase(close);
+					if (close === "failed" || close === "pending" || close === "checking") {
+						setPending((prev) => prev?.native ? { ...prev, native: false } : prev);
+					}
+					if (close === "discarded") {
+						setPending(undefined);
+						setChoice(undefined);
+					}
+				}
+				if (close !== "checking") void refresh();
 			}).then((off) => { if (live) remove = off; else off(); }).catch(() => {});
 		} catch { /* No native event bridge: the manual check stays available. */ }
 		return () => {
@@ -120,31 +155,53 @@ export function useCloudBilling(enabled: boolean) {
 		};
 	}, [enabled, refresh]);
 	useEffect(() => {
-		if (!enabled || !pending) return;
+		if (!enabled || (!pending && closePhase !== "pending")) return;
 		const check = () => { if (!document.hidden) void refresh(); };
 		addEventListener("focus", check);
 		addEventListener("online", check);
-		const timers = pending && pending.kind !== "portal" ? [4000, 12000, 30000, 60000, 120000].map((ms) => setTimeout(check, ms)) : [];
+		const timers = pending?.kind !== "portal" ? [4000, 12000, 30000, 60000, 120000].map((ms) => setTimeout(check, ms)) : [];
 		return () => {
 			timers.forEach(clearTimeout);
 			removeEventListener("focus", check);
 			removeEventListener("online", check);
 		};
-	}, [enabled, pending, refresh]);
+	}, [enabled, pending, closePhase, refresh]);
 	const select = (tier: CloudTier) => {
-		if (working.current) return;
+		if (working.current || closePhase === "checking" || closePhase === "discarded" || closePhase === "pending") return;
+		setClosePhase(undefined);
 		setChoice(tier);
 		setError("");
 	};
 	const open = (tier: CloudTier | null, browser = false) => {
-		if (!info || working.current || pending?.kind === "verify") return;
+		if (!info || working.current || pending?.kind === "verify" || info.billing.checkoutChecking ||
+			closePhase === "checking" || closePhase === "discarded" || closePhase === "pending") return;
+		setClosePhase(undefined);
 		const action = tier ? "checkout" : "portal";
 		const id = generation.current + 1;
 		void run(action, async () => {
 			if (browser) await api.cloudBilling(info.scope, tier, true);
 			else await api.cloudBilling(info.scope, tier);
 			if (id === generation.current) {
-				setPending(tier ? { kind: "checkout", tier } : { kind: "portal" });
+				setPending(tier ? { kind: "checkout", tier, native: !browser } : { kind: "portal" });
+			}
+		});
+	};
+	const discardOldDraft = () => {
+		const billing = info?.billing;
+		if (!info || working.current || billing?.tier || billing?.manageEnabled || billing?.checkoutChecking ||
+			!billing?.pendingTier || !billing.pendingUntil) return;
+		const { pendingTier, pendingUntil } = billing;
+		setClosePhase("checking");
+		const id = generation.current + 1;
+		void run("cancel", async () => {
+			const result = await api.cloudDiscardDraft(info.scope, pendingTier, pendingUntil);
+			if (id !== generation.current) return;
+			if ("discarded" in result) {
+				setClosePhase("discarded");
+				setChoice(undefined);
+				setPending(undefined);
+			} else {
+				setClosePhase("pending");
 			}
 		});
 	};
@@ -153,5 +210,5 @@ export function useCloudBilling(enabled: boolean) {
 			? { ...prev, usedBytes: lib.usedBytes, canWrite: lib.canWrite } : prev);
 	}, []);
 
-	return { info, pending, job, error, choice, select, open, refresh, onUsage };
+	return { info, pending, job, error, choice, closePhase, select, open, discardOldDraft, refresh, onUsage };
 }

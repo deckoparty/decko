@@ -79,12 +79,13 @@ export function AccountPane({ cloudReady, anchor }: { cloudReady: boolean; ancho
 function AccountPlans({ session, ko, anchor, reload, setLocked }: {
 	session: Session; ko: boolean; anchor: Anchor; reload: () => void; setLocked: (value: boolean) => void;
 }) {
-	const { info, pending, job, error, choice, select, open, refresh, onUsage } =
+	const { info, pending, job, error, choice, closePhase, select, open, discardOldDraft, refresh, onUsage } =
 		useCloudBilling(session === "signed-in");
 	const hasDeck = useDeck((s) => !!s.dir);
 	const plan = useRef<HTMLHeadingElement>(null);
 	const sync = useRef<HTMLHeadingElement>(null);
-	const busy = !!job;
+	const closing = closePhase === "checking" || closePhase === "discarded";
+	const busy = !!job || closing;
 	useEffect(() => {
 		if (anchor && session !== "loading") (anchor === "cloud" ? sync : plan).current?.focus({ preventScroll: true });
 	}, [anchor, session]);
@@ -96,11 +97,12 @@ function AccountPlans({ session, ko, anchor, reload, setLocked }: {
 	const billing = info?.billing;
 	const current = tiers.find((p) => p.id === billing?.tier);
 	const paidThrough = current && billing?.paidUntil ? new Date(billing.paidUntil) : undefined;
-	// A current or newly created order can be retried, not canceled or switched.
-	// Older servers confirm the existing checkout by limiting available tiers.
+	// Keep existing drafts pinned until the ledger confirms they are unpaid and canceled.
+	// An older server may still expose only the existing draft's tier.
 	const pendingTier = billing?.pendingTier ?? (pending?.kind === "checkout" ? pending.tier : undefined);
 	const draft = tiers.find((p) => p.id === pendingTier);
-	const blocked = pending?.kind === "verify";
+	const verifyingClose = closePhase === "pending" || !!billing?.checkoutChecking;
+	const blocked = pending?.kind === "verify" || closing || verifyingClose;
 	const available = billing?.availableTiers;
 	const canChoose = (id: CloudTier) => {
 		if (!billing || blocked || current) return false;
@@ -117,6 +119,11 @@ function AccountPlans({ session, ko, anchor, reload, setLocked }: {
 		: pending?.kind === "portal" ? ko ? "구독 관리 페이지를 열었습니다." : "Management page opened."
 		: ko ? "구독 확인 대기 중" : "Waiting for subscription confirmation";
 	const showingDraft = !!draft && !error && !current && !blocked && !!billing?.checkoutEnabled && !billing.manageEnabled;
+	const canDiscardOld = !!billing?.pendingUntil && !!billing.pendingTier && !billing.checkoutChecking &&
+		!current && !billing.manageEnabled && !blocked;
+	const closeNotice = closePhase === "done" && !current && !draft && !blocked;
+	const closeFailed = closePhase === "failed" && !current && !blocked;
+	const hasLocalCheckout = pending?.kind === "checkout" && pending.native;
 	const refreshing = job === "read" && !!info;
 	const checking = (job === "read" && !info) || (!!job && job !== "read");
 	const canSync = !!info && (hasDeck || !!current || info.usedBytes > 0 || info.canWrite);
@@ -126,6 +133,7 @@ function AccountPlans({ session, ko, anchor, reload, setLocked }: {
 		<section className="cloud cloud-plan" aria-busy={busy} aria-labelledby="plan-heading">
 			<div className="account-title">
 				<h4 id="plan-heading" ref={plan} tabIndex={-1}>{ko ? "요금제" : "Plan"}</h4>
+				{closeNotice && <span className="note" role="status">{ko ? "미결제 주문을 취소했어요." : "Unpaid order canceled."}</span>}
 				{showingDraft && <div className="account-pending">
 					<span role="status">{waiting}</span>
 					<button className="link" disabled={busy} onClick={refresh}>
@@ -163,9 +171,12 @@ function AccountPlans({ session, ko, anchor, reload, setLocked }: {
 					</button>)}
 				</div>
 				{selected && <div className="account-action">
-					<span className="note">{showingDraft
-						? ko ? "같은 주문을 다시 엽니다. 결제 후 매월 자동 갱신됩니다." : "Resume the existing order. Renews monthly."
+					<span className="note">{showingDraft && hasLocalCheckout && billing?.pendingTier === pendingTier
+						? ko ? "앱 결제창을 닫으면 미결제 주문을 취소합니다." : "Closing the app’s checkout cancels the unpaid order."
+						: showingDraft ? ko ? "아직 결제되지 않은 주문입니다." : "This order hasn’t been paid."
 						: ko ? "결제창에서 최종 금액을 확인하세요. 매월 자동 갱신됩니다." : "Review the total at checkout. Renews monthly."}</span>
+					{canDiscardOld && !hasLocalCheckout && <button className="link" disabled={busy} onClick={discardOldDraft}>
+						{ko ? "미결제 주문 취소" : "Cancel unpaid order"}</button>}
 					{retry && <button className="link" disabled={busy} onClick={() => open(selected.id, true)}>
 						{ko ? "브라우저에서 열기" : "Open in browser"}
 						<svg aria-hidden="true" width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round">
@@ -177,14 +188,18 @@ function AccountPlans({ session, ko, anchor, reload, setLocked }: {
 			</>}
 			{info && !current && info.usedBytes > 0 && <p className="note">
 				{space(info.usedBytes)} · {ko ? "읽기 전용입니다. 저장된 덱은 사본으로 열 수 있습니다." : "Read only. You can open a copy of your saved decks."}</p>}
-			{(error || (pending && !showingDraft) || checking || unavailable) && <div className="cloud-message" role="status" data-error={!!error || undefined}>
-				<span>{error ? message
-					: job === "checkout" ? ko ? "결제창 여는 중…" : "Opening checkout…"
-					: busy && !refreshing ? ko ? "구독 확인 중…" : "Checking subscription…"
-					: unavailable ? messages[available?.length === 0 ? "billing_capacity" : "billing_disabled"][ko ? 0 : 1] : waiting}</span>
-				{((pending && !showingDraft) || error || unavailable) && error !== "unavailable" && <button className="ghost" disabled={busy} onClick={verifyIdentity ? reload : refresh}>
-					{ko ? "다시 확인" : "Check again"}</button>}
-			</div>}
+			{(error || (pending && !showingDraft) || checking || unavailable || closing || verifyingClose || closeFailed) &&
+				<div className="cloud-message" role="status" data-error={!!error || closeFailed || undefined}>
+					<span>{closing ? ko ? "미결제 주문 취소를 확인하고 있어요…" : "Confirming checkout cancellation…"
+						: verifyingClose ? ko ? "결제 상태를 확인하고 있어요. 확인되면 다시 선택할 수 있어요." : "Checking payment status before enabling new choices."
+						: closeFailed ? ko ? "취소를 확인하지 못했어요." : "Couldn’t confirm the cancellation."
+						: error ? message
+						: job === "checkout" ? ko ? "결제창 여는 중…" : "Opening checkout…"
+						: busy && !refreshing ? ko ? "구독 확인 중…" : "Checking subscription…"
+						: unavailable ? messages[available?.length === 0 ? "billing_capacity" : "billing_disabled"][ko ? 0 : 1] : waiting}</span>
+					{((pending && !showingDraft) || error || unavailable || verifyingClose || closeFailed) && !closing && error !== "unavailable" &&
+						<button className="ghost" disabled={busy} onClick={verifyIdentity ? reload : refresh}>{ko ? "다시 확인" : "Check again"}</button>}
+				</div>}
 		</section>
 		<section className="cloud account-sync" aria-labelledby="sync-heading">
 			<div className="account-title"><h4 id="sync-heading" tabIndex={-1} ref={sync}>{ko ? "클라우드 동기화" : "Cloud sync"}</h4></div>

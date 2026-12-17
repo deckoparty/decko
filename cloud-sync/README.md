@@ -39,8 +39,9 @@ All endpoints require `Authorization: Bearer <native PPT session>`. All except s
 
 | Request | Result |
 | --- | --- |
-| GET /v1/session | `{accountId, canWrite, quotaBytes, usedBytes, billing:{tier,checkoutEnabled,manageEnabled,availableTiers?}}` |
-| POST /v1/billing/checkout | `{tier}` only; returns `{url}` for approved Decko Party checkout. A redirect does **not** grant access. |
+| GET /v1/session | `{accountId, canWrite, quotaBytes, usedBytes, billing:{tier,checkoutEnabled,manageEnabled,availableTiers?,paidUntil?,pendingTier?,pendingUntil?,checkoutChecking?}}` |
+| POST /v1/billing/checkout | `{tier,closeOnExit?}` → `{url,closeToken?}`. Only a native in-app handoff sends `closeOnExit:true`; browser and older clients omit or send false. A redirect does **not** grant access. |
+| POST /v1/billing/discard-draft | `{closeToken}` (native X) or `{tier,pendingUntil}` (explicit legacy cleanup). 200 `{discarded:true}` only after verified unpaid cancellation; 202 `{pending:true}` while unresolved; 409 stale/changed. |
 | POST /v1/billing/manage | `{}` only; returns an allowlisted customer portal URL without bearer credentials. |
 | GET /v1/decks | `{decks:[{deckId, title, revision, updatedAt}]}`, newest first |
 | GET /v1/decks/:id | Head summary plus `files:[{path,sha256,size}]` |
@@ -52,6 +53,8 @@ All endpoints require `Authorization: Bearer <native PPT session>`. All except s
 | POST /v1/decks/:id/revisions | `{requestId,baseRevision,title,files}` → 201 manifest, or 200 on exact replay |
 
 When present, `billing.availableTiers` contains only eligible tier names, never global capacity. Treat it as a hint, not an authorization: `checkoutEnabled: false` always wins. A competing checkout can take the last slot after a session check; refresh the session after 409, never retry a different tier automatically.
+
+Checkout and discard use the same per-account billing request limit. Hold the optional close token in the native payment window's original account context only; opening checkout again invalidates the previous token on that order. While a native token is live, pending-tier display is available but the legacy manual recovery version `pendingUntil` is omitted for ten minutes. The current native token still works for its original draft until draft expiry. A surviving browser window must not send native close. Neither a window event, a draft expiry, nor a 202 response grants rights or means cancellation succeeded. If `billing.checkoutChecking` is true, keep new and resumed checkout disabled and refresh session; the ledger returns `billing_pending` for competing requests. `paidUntil` only represents the verified paid period. Never infer pending or canceled from unavailable tiers alone.
 
 Use `baseRevision: 0` to create a deck. Upload only missing blobs, then commit. Reuse the same request ID **and ordered file list** on an uncertain result. A stale base returns 409 `conflict`; fetch the new head and merge or fork explicitly. Never force a stale update. On 409 `missing_blobs` (including size mismatch), recheck the manifest and staging. On `upload_in_progress` retry after backoff. Request IDs are unique per account. 401 means an invalid session, 403 account mismatch or subscription required, 413 quota/size, 503 a service/storage failure. Responses have an `error` code, never raw provider errors.
 

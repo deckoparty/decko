@@ -2,6 +2,9 @@ import { body, bytes, type Env, HttpError, json, privateHeaders } from "./protoc
 
 const productUrl = "https://entitlements.internal/v1/decko_ppt/";
 const billingUrl = "https://billing.internal/v1/";
+const closeId = /^[a-f0-9]{64}$/;
+const canonicalDate = (value: unknown): value is string => typeof value === "string" && value.length === 24 &&
+  Number.isFinite(Date.parse(value)) && new Date(value).toISOString() === value;
 const tiers = { "10gb": 10_000_000_000, "50gb": 50_000_000_000, "100gb": 100_000_000_000 } as const;
 type Tier = keyof typeof tiers;
 
@@ -19,7 +22,7 @@ function configured(env: Env) {
 export async function membership(env: Env, account: string) {
   const result: { quotaBytes: number; billing: {
     tier: Tier | null; checkoutEnabled: boolean; manageEnabled: boolean; availableTiers?: Tier[];
-    paidUntil?: string;
+    paidUntil?: string; checkoutChecking?: boolean; pendingTier?: Tier; pendingUntil?: string;
   } } = { quotaBytes: 0, billing: { tier: null, checkoutEnabled: false, manageEnabled: false } };
   const response = await env.ENTITLEMENTS.fetch(productUrl + account, { redirect: "manual" });
   if (response.status === 404) return result;
@@ -46,11 +49,22 @@ export async function membership(env: Env, account: string) {
       result.billing.availableTiers = Object.keys(tiers).filter(tier).filter(id => allowed.has(id));
       if (!result.billing.availableTiers.length) result.billing.checkoutEnabled = false;
     }
+    if (value.status === "inactive" && !result.billing.tier && !result.billing.manageEnabled) {
+      if (value.checkoutChecking === true) {
+        result.billing.checkoutChecking = true;
+        result.billing.checkoutEnabled = false;
+        result.billing.availableTiers = [];
+      }
+      if (tier(value.pendingTier)) {
+        result.billing.pendingTier = value.pendingTier;
+        if (canonicalDate(value.pendingUntil)) result.billing.pendingUntil = value.pendingUntil;
+      }
+    }
   }
   return result;
 }
 
-function internal(env: Env, action: "can-erase" | "erase" | "checkout" | "manage", data: object) {
+function internal(env: Env, action: "can-erase" | "erase" | "checkout" | "manage" | "discard-draft", data: object) {
   if (!env.BILLING) throw new HttpError(503, "billing_unavailable");
   return env.BILLING.fetch(billingUrl + action, {
     method: "POST", redirect: "manual", headers: { "Content-Type": "application/json" },
@@ -81,25 +95,57 @@ export async function billingAction(req: Request, env: Env, accountId: string, a
   if (!configured(env)) throw new HttpError(503, "billing_unavailable");
   const data = await body(req, 1024);
   const checkout = action === "checkout";
-  if (!data || typeof data !== "object" || Array.isArray(data) || Object.keys(data).length !== (checkout ? 1 : 0)
-    || (checkout && (!("tier" in data) || !tier(data.tier)))) {
+  if (!data || typeof data !== "object" || Array.isArray(data)) throw new HttpError(400, "invalid_billing_request");
+  const count = Object.keys(data).length;
+  if (checkout ? !("tier" in data) || !tier(data.tier) ||
+    (count !== 1 && (count !== 2 || !("closeOnExit" in data) || typeof data.closeOnExit !== "boolean")) : count !== 0) {
     throw new HttpError(400, "invalid_billing_request");
   }
+  const closeOnExit = checkout && "closeOnExit" in data && data.closeOnExit === true;
   const { billing } = await membership(env, accountId);
+  if (checkout && billing.checkoutChecking) throw new HttpError(409, "billing_pending");
   if (!(checkout ? billing.checkoutEnabled : billing.manageEnabled)) throw new HttpError(409, "billing_not_available");
   if (checkout && billing.availableTiers && !billing.availableTiers.includes((data as { tier: Tier }).tier)) {
     throw new HttpError(409, "billing_not_available");
   }
   const response = await internal(env, action, { ...data, accountId });
-  if (response.status === 409 || response.status === 422) throw new HttpError(response.status, "billing_not_available");
+  if (response.status === 409 || response.status === 422) {
+    const value = response.status === 409 && checkout ? await response.json<{ error?: unknown }>().catch(() => null) : null;
+    throw new HttpError(response.status, value?.error === "billing_pending" ? "billing_pending" : "billing_not_available");
+  }
   if (response.status !== 200) throw new HttpError(503, "billing_unavailable");
-  const { url } = await response.json<{ url: unknown }>();
+  const { url, closeToken } = await response.json<{ url: unknown; closeToken?: unknown }>();
   const pattern = checkout ? /^https:\/\/decko\.party\/checkout\/\?_ptxn=txn_[a-z0-9]{26}$/
     : env.PPT_BILLING_ENV === "sandbox"
       ? /^https:\/\/sandbox-customer-portal\.paddle\.com\/cpl_[a-z0-9]{26}$/
       : /^https:\/\/customer-portal\.paddle\.com\/cpl_[a-z0-9]{26}$/;
   if (typeof url !== "string" || !pattern.test(url)) throw new HttpError(503, "billing_unavailable");
-  return json({ url });
+  if (closeToken !== undefined && (!closeOnExit || typeof closeToken !== "string" || !closeId.test(closeToken)))
+    throw new HttpError(503, "billing_unavailable");
+  return json(closeOnExit && closeToken !== undefined ? { url, closeToken } : { url });
+}
+
+export async function discardDraft(req: Request, env: Env, accountId: string) {
+  if (!configured(env)) throw new HttpError(503, "billing_unavailable");
+  const data = await body(req, 1024);
+  if (!data || typeof data !== "object" || Array.isArray(data)) throw new HttpError(400, "invalid_billing_request");
+  const count = Object.keys(data).length;
+  const proof = count === 1 && "closeToken" in data && typeof data.closeToken === "string" && closeId.test(data.closeToken)
+    ? { closeToken: data.closeToken }
+    : count === 2 && "tier" in data && tier(data.tier) && "pendingUntil" in data && canonicalDate(data.pendingUntil)
+      ? { tier: data.tier, pendingUntil: data.pendingUntil } : null;
+  if (!proof) throw new HttpError(400, "invalid_billing_request");
+  // The ledger, not a transient session read, owns presenter's identity and
+  // replay decisions. A replay can observe a terminal state without a write.
+  const response = await internal(env, "discard-draft", { ...proof, accountId });
+  if (response.status === 409) throw new HttpError(409, "billing_changed");
+  const status = response.status;
+  if (status === 200 || status === 202) {
+    const value = await response.json<{ discarded?: unknown; pending?: unknown }>();
+    if (status === 200 && value.discarded === true) return json({ discarded: true });
+    if (status === 202 && value.pending === true) return json({ pending: true }, 202);
+  }
+  throw new HttpError(503, "billing_unavailable");
 }
 
 // Revocations and refunds must continue even during a sync or checkout pause.

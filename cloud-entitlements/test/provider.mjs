@@ -28,9 +28,15 @@ export function paddle(config = sandbox()) {
 		billing_cycle: cycle, unit_price_overrides: [],
 	});
 	const item = sku => ({ price: price(sku), quantity: 1, status: "active" });
+	const draftTotals = sku => ({ totals: {
+		currency_code: "KRW", subtotal: String(Math.round(Number(offers.get(sku)) / 1.1)),
+		tax: String(Number(offers.get(sku)) - Math.round(Number(offers.get(sku)) / 1.1)),
+		total: offers.get(sku), grand_total: offers.get(sku), discount: "0", credit: "0",
+	} });
 	const details = sku => ({ details: { totals: { currency_code: "KRW", grand_total: offers.get(sku), balance: "0" } },
 		payments: [{ status: "captured", amount: offers.get(sku) }] });
-	const customer = fake("ctm"), sub = fake("sub"), txn = fake("txn"), maintenance = fake("txn");
+	const customer = fake("ctm"), sub = fake("sub"), maintenance = fake("txn");
+	let txn = fake("txn");
 	const created = iso(-120000);
 	const remote = {
 		config, txn, sub, customer, maintenance, price, created, calls: [], requests: [], history: [], changes: [],
@@ -70,8 +76,10 @@ export function paddle(config = sandbox()) {
 				remote.requests.push(body);
 				if (remote.onCreate) await remote.onCreate();
 				if (remote.createFailure) return new Response(null, { status: 503 });
+				if (remote.first?.status === "canceled") remote.txn = txn = fake("txn");
 				remote.first = {
 					id: txn, subscription_id: null, origin: "api", status: "draft", custom_data: body.custom_data,
+					payments: [], billed_at: null, discount_id: null, details: draftTotals(body.items[0].price_id),
 					checkout: { url: body.checkout.url + "?_ptxn=" + txn }, currency_code: "KRW", collection_mode: "automatic",
 					items: [item(body.items[0].price_id)], ...remote.badCheckout,
 				};
@@ -109,7 +117,8 @@ export async function fixture(t, config = sandbox(), options) {
 		...init, headers: { ...init.headers, "x-fixture": action === "verify" ? "verify" : "billing" },
 	});
 	const post = (action, data) => send(action, { method: "POST", body: JSON.stringify(data) });
-	const checkout = (tier = "10gb", accountId = account) => post("checkout", { accountId, tier });
+	const checkout = (tier = "10gb", accountId = account, closeOnExit) => post("checkout",
+		closeOnExit === undefined ? { accountId, tier } : { accountId, tier, closeOnExit });
 	const poll = check => eventually(async () => check(await test.state(account)));
 	const webhook = (args = remote.signal()) => send("webhook", args);
 	return { ...test, remote, account, checkout, poll, webhook, post };

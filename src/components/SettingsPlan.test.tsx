@@ -10,10 +10,11 @@ import Settings from "./Settings";
 
 vi.mock("../lib/samples", async (orig) => ({ ...await orig<typeof import("../lib/samples")>(), SAMPLES: [] }));
 const flags = vi.hoisted(() => ({ cloudReady: true, remote: false }));
-let closed: (() => void) | undefined;
+type NativeClose = { payload?: { cancel: "checking" | "discarded" | "pending" | "failed" } };
+let closed: ((event?: NativeClose) => void) | undefined;
 vi.mock("@tauri-apps/api/webviewWindow", () => ({
 	getCurrentWebviewWindow: () => ({
-		listen: async (name: string, listener: () => void) => {
+		listen: async (name: string, listener: (event?: NativeClose) => void) => {
 			if (name === "decko-checkout-closed") closed = listener;
 			return () => { closed = undefined; };
 		},
@@ -48,6 +49,7 @@ beforeEach(() => {
 	vi.spyOn(api, "cloudLibrary").mockResolvedValue({ ...active, decks: [] });
 	vi.spyOn(api, "cloudPlan").mockResolvedValue(free);
 	vi.spyOn(api, "cloudBilling").mockResolvedValue(undefined);
+	vi.spyOn(api, "cloudDiscardDraft").mockResolvedValue({ discarded: true });
 	host = document.createElement("div");
 	document.body.append(host);
 	root = createRoot(host);
@@ -391,5 +393,106 @@ describe("account recovery when requests race", () => {
 		vi.mocked(api.cloudPlan).mockResolvedValue(draft);
 		await click("다시 확인");
 		expect(button("결제 다시 열기")).toBeDefined();
+	});
+});
+
+const plans = ["10gb", "50gb", "100gb"] as const;
+const draftFor = (tier: (typeof plans)[number]): CloudPlan => ({
+	...free, billing: { ...free.billing, pendingTier: tier, pendingUntil: until, availableTiers: [tier] },
+});
+const allPlans: CloudPlan = {
+	...free, billing: { ...free.billing, availableTiers: [...plans] },
+};
+const disabledPlans = () => [...host.querySelectorAll<HTMLButtonElement>(".cloud-tiers button")].map(el => el.disabled);
+const signalClose = (cancel: NonNullable<NativeClose["payload"]>["cancel"]) =>
+	act(async () => closed?.({ payload: { cancel } }));
+
+describe("cancel unpaid checkout on actual native window close", () => {
+	it.each(plans)("restores all choices on confirmed native X for %s, without silently buying another", async tier => {
+		vi.mocked(api.cloudPlan).mockResolvedValue(allPlans);
+		await render();
+		await act(async () => host.querySelectorAll<HTMLButtonElement>(".cloud-tiers button")[plans.indexOf(tier)].click());
+		vi.mocked(api.cloudPlan).mockResolvedValue(draftFor(tier));
+		await click(tier.replace("gb", " GB") + " 구독하기");
+		expect(api.cloudBilling).toHaveBeenCalledExactlyOnceWith(free.scope, tier);
+		expect(button("미결제 주문 취소")).toBeUndefined();
+
+		await signalClose("checking");
+		expect(host.textContent).toContain("미결제 주문 취소를 확인");
+		expect(disabledPlans()).toEqual([true, true, true]);
+		expect(button("결제 다시 열기")).toBeUndefined();
+		vi.mocked(api.cloudPlan).mockResolvedValue(allPlans);
+		await signalClose("discarded");
+		expect(host.textContent).toContain("미결제 주문을 취소했어요.");
+		expect(disabledPlans()).toEqual([false, false, false]);
+		expect(api.cloudDiscardDraft).not.toHaveBeenCalled();
+
+		await act(async () => host.querySelectorAll<HTMLButtonElement>(".cloud-tiers button")[(plans.indexOf(tier) + 1) % 3].click());
+		expect(api.cloudBilling).toHaveBeenCalledTimes(1);
+		expect(host.textContent).not.toContain("결제 다시 열기");
+		expect(host.textContent).toContain("구독하기");
+	});
+	it("does not redraw a draft from a session read started before X was confirmed", async () => {
+		vi.mocked(api.cloudPlan).mockResolvedValue(draftFor("100gb"));
+		await render();
+		let resolve!: (plan: CloudPlan) => void;
+		vi.mocked(api.cloudPlan).mockImplementationOnce(() => new Promise(done => { resolve = done; })).mockResolvedValue(allPlans);
+		await click("다시 확인");
+		await signalClose("checking");
+		await signalClose("discarded");
+		await act(async () => resolve(draftFor("100gb")));
+		expect(host.textContent).toContain("미결제 주문을 취소했어요.");
+		expect(disabledPlans()).toEqual([false, false, false]);
+		expect(button("결제 다시 열기")).toBeUndefined();
+	});
+	it("retains the server gate on a lost or processing response, including after reopening Settings", async () => {
+		vi.mocked(api.cloudPlan).mockResolvedValue(draftFor("100gb"));
+		await render();
+		await signalClose("checking");
+		const stillChecking = { ...free, billing: { ...free.billing, checkoutEnabled: false, availableTiers: [], checkoutChecking: true } };
+		vi.mocked(api.cloudPlan).mockResolvedValue(stillChecking);
+		await signalClose("pending");
+		expect(host.textContent).toContain("결제 상태를 확인하고 있어요");
+		expect(disabledPlans()).toEqual([true, true, true]);
+		expect(button("결제 다시 열기")).toBeUndefined();
+		await act(async () => root.render(<Settings key="reloaded" tab="plan" onClose={() => {}} />));
+		expect(host.textContent).toContain("결제 상태를 확인하고 있어요");
+		vi.mocked(api.cloudPlan).mockResolvedValue(ten);
+		await click("다시 확인");
+		expect(host.textContent).toContain("5 GB / 10 GB");
+		expect(host.textContent).not.toMatch(/결제를 취소했어요|결제 다시 열기|구독하기/);
+	});
+	it("keeps an uncertain offline failure closed, then shows a fresh selection only after verifying", async () => {
+		vi.mocked(api.cloudPlan).mockResolvedValue(draftFor("100gb"));
+		await render();
+		await signalClose("checking");
+		vi.mocked(api.cloudPlan).mockRejectedValue("offline");
+		await signalClose("failed");
+		expect(disabledPlans()).toEqual([true, true, true]);
+		expect(host.textContent).not.toContain("결제를 취소했어요");
+		vi.mocked(api.cloudPlan).mockResolvedValue(allPlans);
+		await click("다시 확인");
+		expect(disabledPlans()).toEqual([false, false, false]);
+		expect(api.cloudBilling).not.toHaveBeenCalled();
+	});
+	it("lets an older unpaid order be cleared with its original deadline without reopening checkout", async () => {
+		vi.mocked(api.cloudPlan).mockResolvedValue(draftFor("100gb"));
+		await render();
+		expect(button("미결제 주문 취소")).toBeDefined();
+		vi.mocked(api.cloudPlan).mockResolvedValue(allPlans);
+		await click("미결제 주문 취소");
+		expect(api.cloudDiscardDraft).toHaveBeenCalledExactlyOnceWith(free.scope, "100gb", until);
+		expect(disabledPlans()).toEqual([false, false, false]);
+		expect(api.cloudBilling).not.toHaveBeenCalled();
+	});
+	it("does not infer intentional cancellation from a programmatic close or browser fallback", async () => {
+		vi.mocked(api.cloudPlan).mockResolvedValue(draftFor("100gb"));
+		await render();
+		await click("브라우저에서 열기");
+		await act(async () => closed?.({}));
+		expect(api.cloudBilling).toHaveBeenCalledExactlyOnceWith(free.scope, "100gb", true);
+		expect(api.cloudDiscardDraft).not.toHaveBeenCalled();
+		expect(disabledPlans()).toEqual([true, true, false]);
+		expect(host.textContent).not.toContain("결제를 취소했어요");
 	});
 });

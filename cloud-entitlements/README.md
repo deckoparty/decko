@@ -15,7 +15,7 @@
 | 호출자 | `decko-ppt-entitlements`의 진입점 | 경로 |
 | --- | --- | --- |
 | 동기화 서버 `ENTITLEMENTS` | `EntitlementReader` | `GET https://entitlements.internal/v1/decko_ppt/{accountId}` |
-| 동기화 서버 `BILLING` | `PptBilling` | `POST https://billing.internal/v1/{checkout,manage,webhook,can-erase,erase}` |
+| 동기화 서버 `BILLING` | `PptBilling` | `POST https://billing.internal/v1/{checkout,discard-draft,manage,webhook,can-erase,erase}` |
 | 검증된 결제 게이트웨이 | `BillingGateway` | `POST https://billing.internal/v1/verify` |
 
 - **조회:** `accountId`는 PPT 인증 서버에서 유도한 64자리 소문자 16진수다. 응답은 `{accountId,product:"decko_ppt",status,tier,quotaBytes,expiresAt,checkoutEnabled,availableTiers,manageEnabled}`이다. 매 조회 시 서버 시각으로 만료를 검사한다. 활성 상태만 `active`와 밀리초 포함 UTC 만료 시각을 반환한다. 비활성은 `inactive`, `tier:null`, 용량 0, 만료 시각 null이다. 다른 주체·상품·요금제·용량, 잘못된 만료, 오류는 쓰기 근거가 아니다.
@@ -24,9 +24,17 @@
 - **관리:** `{accountId}`를 받아 연결된 구독에 대해 [Paddle 고객 포털](https://developer.paddle.com/concepts/sell/customer-portal/)의 이메일 인증 주소만 반환한다. 여러 제품을 취급하는 판매자 계정이므로 다른 결제 정보까지 열 수 있는 자동 로그인 토큰은 발급하지 않는다.
 - **계정 삭제:** 인증 서버가 세션 해제 전에 `SyncErasure.canEraseAccount`로 사전 조회한다. 동기화 서버는 `can-erase`와 최종 `erase`에 각각 `{accountId}`를 보낸다. 미결제 초안, 처리 중인 주문, 지급 정지, 미납, 갱신 중 구독, 해지 예약은 409다. 결제사가 취소를 확정해야 200이다. 실제 삭제 시 조건을 다시 검사해 원장 연결을 제거하고 영구 재등록 차단값을 남긴다. 자동 해지·환불은 하지 않는다.
 
+## 데스크톱 결제창 닫기
+
+- 네이티브 창은 `{accountId,tier,closeOnExit:true}`로 열고 원본 주문에 묶인 `closeToken`을 X에서만 사용한다. 같은 주문을 앱에서 다시 열면 최신 토큰만 남고, 브라우저/구버전에서 false 또는 생략으로 열면 폐기한다. 토큰을 URL·세션 응답·로그에 넣지 않는다. 결제창 내부의 Paddle 닫기, 로그아웃, 브라우저 전환, 결제 완료 후 돌아오기는 취소가 아니다.
+- `discard-draft`는 `{accountId,closeToken}` 또는 수동 복구용 `{accountId,tier,pendingUntil}`만 받는다. 네이티브 토큰 발급 후 10분 동안 수동 복구 버전을 숨긴다. 이후 원래 `pendingUntil`을 제공하지만 최신 토큰도 원본 초안이 만료되기 전에는 유효하다. 다른 계정·이전 창·새 주문에 재사용할 수 없다.
+- [Paddle 원거래](https://developer.paddle.com/api-reference/transactions/get-transaction/)가 미청구·미구독 `draft`/`ready`이고, 원장에 연결된 상품·요금제·수량·자동결제가 일치하며, 결제 시도가 없거나 모두 취소·실패 및 `captured_at:null`일 때만 [거래 취소](https://developer.paddle.com/api-reference/transactions/update-transaction/)를 보낸다. 승인·인증·수납 중이나 확인되지 않는 결제에는 보내지 않는다. 결제사 원본 GET이 취소와 무결제를 확인하면 200 `{discarded:true}`, 대조 중에는 202 `{pending:true}`, 만료·교체 등은 409다.
+- PATCH 전 읽기 실패에는 같은 주문의 의도를 보존하고 다시 읽는다. PATCH 전송 여부가 기록된 뒤에는 **GET만** 가능하다. 확인 중 `checkoutChecking:true`로 주문·예약을 잠근다. 원거래의 서명된 결제 신호가 GET보다 먼저 도착하면 취소를 막지만, 실제 권한은 결제 원본 검증 후에만 부여한다. 기존 1시간 초안 만료도 같은 확인 규칙을 쓴다. 이 동작은 구독 취소·환불이 아니다. 이 문서의 로컬 검증에는 실제 결제·운영 호출이 없다.
+
 ## 약속한 저장 용량 한도
 
-- `PPT_PROMISED_BYTES_LIMIT`은 이 원장에서 **총 판매 가능한 약속량**을 제한하는 정수 바이트 문자열이다. 새 결제를 열기 전 운영자가 별도로 정한다. 비어 있거나 0, 형식 오류, 안전 정수 범위 초과, 기존 주문의 미확인 가격이면 신규 결제를 거절한다. 기존 유료 기간이나 갱신·관리·본인 자료 내보내기를 막지 않는다.
+- `PPT_ADMISSION_MODE` 기본값은 `capped`이며 아래 총 약속량을 적용한다. 검토한 환경에서 명시적으로 `metered`이면 개인별 요금제 용량을 유지하되 전체 신규 판매 약속량을 제한하지 않는다. 다른 값은 신규 판매를 닫는다. 사용량 모드는 실제 R2/D1 저장소·요청 과금을 바꾸거나 미결제 주문의 중복 방지를 해제하지 않는다.
+- 제한 모드의 `PPT_PROMISED_BYTES_LIMIT`은 이 원장에서 **총 판매 가능한 약속량**을 제한하는 정수 바이트 문자열이다. 새 결제를 열기 전 운영자가 별도로 정한다. 비어 있거나 0, 형식 오류, 안전 정수 범위 초과, 기존 주문의 미확인 가격이면 신규 결제를 거절한다. 기존 유료 기간이나 갱신·관리·본인 자료 내보내기를 막지 않는다.
 - 실제 데이터 사용량을 세는 동기화 서버의 D1/R2 한도와 다르다. 같은 환경에서 **하나의 원장**만 모든 구매를 처리해야 한다. 환불·해지 후 남긴 자료, 백업, 기타 점유분과 운영 여유분은 판매 가능한 약속량을 정할 때 별도로 고려한다. 이 설정 자체는 저장소를 만들거나 비용 한도를 보장하지 않는다.
 - `availableTiers`는 지금 선택 가능한 상품만 보여 주는 힌트다. 구매 직전 한 SQLite 트랜잭션에서 모든 미취소 주문의 마지막 확정 요금제를 합산하고 주문 행을 추가한 뒤 결제사에 요청한다. 초안 재접속은 기존 예약을 재사용한다. 경쟁으로 부족하면 409, 이미 발급된 결제창도 한도 초과 시 검증을 거부한다. 다른 고객의 이용량·가입 수는 반환하지 않는다.
 - 가격 검증에 실패해 거래 생성 **전**인 주문만 즉시 제거한다. 생성 요청을 전송한 `issuing` 상태가 통신 장애로 남으면 자동 재발급·해제하지 않는다. 운영자가 주문 식별자로 Paddle 기록과 대조하여 실제 미생성 또는 미결제 취소를 확인하기 전까지 보류한다. 연결된 초안은 취소 알림이나 로컬 타이머만으로 해제하지 않는다. 원본 조회가 취소·미결제를 모두 확인해야 한다.
@@ -42,9 +50,9 @@
 
 ## 설정과 검증
 
-- 격리한 환경별로 서비스와 SQLite 바인딩 `PPT_SUBSCRIPTIONS`를 분리한다. `wrangler.jsonc`의 v1은 `PptSubscriptions` 클래스를 만든다. 기존 원장에는 새 주문·이벤트 테이블만 추가한다. 테스트는 별도 임시 저장소다.
+- 격리한 환경별로 서비스와 SQLite 바인딩 `PPT_SUBSCRIPTIONS`를 분리한다. `wrangler.jsonc`의 v1은 `PptSubscriptions` 클래스를 만든다. 기존 테이블은 그대로 두고 네이티브 표시 토큰용 `checkout_presenters_v1`과 이전 주문 조회 인덱스를 추가한다. 테스트는 별도 임시 저장소다.
 - 환경 변수: `PPT_BILLING_ENV` (`sandbox` 또는 `live`), `PPT_PRODUCT_ID`, `PPT_PRICE_10GB`, `PPT_PRICE_50GB`, `PPT_PRICE_100GB`, `PPT_PORTAL_ID` (cpl_…).
-- 비밀 저장소: `PPT_SUBJECT_PEPPER` (환경별 무작위 32바이트를 소문자 16진수로 표기), `PPT_PADDLE_API_KEY` (해당 환경의 새 형식 키, 가격 조회·거래 조회 및 쓰기·구독 조회·조정 조회), `PPT_PADDLE_WEBHOOK_SECRET` (전용 수신 대상의 서명 키). 페퍼 변경은 기존 계정·고객 연결과 삭제 차단값을 잃게 하므로 이관 없이 회전하지 않는다. 원장에는 가명 계정·고객, 주문·거래·구독·이벤트 식별자가 남는다. 보존·복구 정책을 별도로 설정한다. URL, 서명, 수신 본문, 공급자 응답을 기록하지 않는다.
+- 비밀 저장소: `PPT_SUBJECT_PEPPER` (환경별 무작위 32바이트를 소문자 16진수로 표기), `PPT_PADDLE_API_KEY` (해당 환경의 새 형식 키, 가격 조회·거래 조회 및 쓰기·구독 조회·조정 조회), `PPT_PADDLE_WEBHOOK_SECRET` (전용 수신 대상의 서명 키). 페퍼 변경은 기존 계정·고객 연결과 삭제 차단값을 잃게 하므로 이관 없이 회전하지 않는다. 원장에는 가명 계정·고객, 주문·거래·구독·이벤트 식별자가 남는다. 보존·복구 정책을 별도로 설정한다. URL, 표시 토큰, 서명, 수신 본문, 공급자 응답을 기록하지 않는다.
 - 기본은 신규 구매 차단이다. 실제 승인 도메인, 결제 화면, 원화 가격, 이메일 관리 포털, 샌드박스 결제·환불, 알림 및 계정 복구를 확인한 뒤에만 `PPT_CHECKOUT_ENABLED=true`와 동기화 서버의 `BILLING_ENABLED=true`를 설정한다. 공유 기본 링크와 다른 앱의 카탈로그를 건드리지 않는다.
 - `BillingReceipts`와 `PPT_RECEIPT_SECRET`은 Paddle 키가 없는 별도 모의 샌드박스에서만 동작한다. 운영이나 결제 게이트웨이에 바인딩하지 않는다. 테스트 본문은 실제 카드·고객 데이터가 아니다.
 

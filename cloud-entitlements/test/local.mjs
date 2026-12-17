@@ -47,17 +47,27 @@ import { draftLifetime } from "./src/paddle.ts";
 export * from "./src/index.ts";
 export { default } from "./src/index.ts";
 export class PptSubscriptions extends Base {
+	expirePresenter(txn) {
+		return this.ctx.storage.sql.exec("UPDATE checkout_presenters_v1 SET expires=0 WHERE txn=?", txn).rowsWritten;
+	}
+	recheck(txn) {
+		this.ctx.storage.sql.exec("UPDATE orders SET due=0 WHERE txn=?", txn);
+		return this.sweep();
+	}
 	agePending(txn) {
 		const write = this.ctx.storage.sql.exec(
-			"UPDATE orders SET created=?,due=0 WHERE txn=? AND state IN ('pending','suspended') RETURNING id",
+			"UPDATE orders SET created=?,due=0 WHERE txn=? AND state IN ('pending','suspended','processing','discard-checking','discarding','payment-seen') RETURNING id",
 			Date.now() - draftLifetime - 1, txn);
 		return write.toArray().length;
 	}
 }
 `;
-export async function agePending(mf, txn) {
+export async function testLedger(mf) {
 	const ledger = await mf.getDurableObjectNamespace("PPT_SUBSCRIPTIONS", "decko-ppt-entitlements");
-	if (await ledger.getByName("decko_ppt:v1:sandbox").agePending(txn) !== 1) throw Error("expected one unresolved checkout");
+	return ledger.getByName("decko_ppt:v1:sandbox");
+}
+export async function agePending(mf, txn) {
+	if (await (await testLedger(mf)).agePending(txn) !== 1) throw Error("expected one unresolved checkout");
 }
 
 export async function entitlementWorker(config, { agingFixture = false } = {}) {

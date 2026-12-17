@@ -46,6 +46,19 @@ impl Party {
 		handoff()
 	}
 
+	pub(crate) async fn billing_notice(
+		&self, epoch: &tokio::sync::watch::Receiver<()>, notify: impl FnOnce(),
+	) -> bool {
+		let mut alive = epoch.clone();
+		let _session = tokio::select! { biased;
+			_ = alive.changed() => return false,
+			guard = self.operation.lock() => guard,
+		};
+		if epoch.has_changed().unwrap_or(true) { return false; }
+		notify();
+		true
+	}
+
 	// Native-only credential lease. Dropping every in-flight HTTP future on
 	// sign-out is as important as removing the persisted token.
 	pub(crate) fn lease(&self) -> flow::Result<(String, tokio::sync::watch::Receiver<()>)> {
@@ -241,6 +254,19 @@ mod activity_scope_tests {
 		party.revoked.send_replace(());
 		drop(operation);
 		assert_eq!(party.billing_handoff(&epoch, || panic!("old login")), Err("unauthorized"));
+	}
+
+	#[tokio::test]
+	async fn checkout_notices_do_not_cross_the_login_epoch() {
+		let party = Party::default();
+		let before = party.billing_epoch();
+		assert!(party.billing_notice(&before, || {}).await);
+		let _operation = party.operation.lock().await;
+		party.revoked.send_replace(());
+		assert!(!tokio::time::timeout(
+			std::time::Duration::from_secs(1),
+			party.billing_notice(&before, || panic!("revoked checkout result")),
+		).await.unwrap(), "old result must not wait on an unrelated account operation");
 	}
 
 	#[tokio::test]

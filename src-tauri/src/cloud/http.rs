@@ -45,9 +45,13 @@ pub struct Billing {
 	pub checkout_enabled: bool,
 	pub manage_enabled: bool,
 	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub checkout_checking: Option<bool>,
+	#[serde(default, skip_serializing_if = "Option::is_none")]
 	pub available_tiers: Option<Vec<Tier>>,
 	#[serde(default, skip_serializing_if = "Option::is_none")]
 	pub pending_tier: Option<Tier>,
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub pending_until: Option<String>,
 	// Display only; authorization still uses the ledger-backed tier and can_write.
 	#[serde(default, skip_serializing_if = "Option::is_none")]
 	pub paid_until: Option<String>,
@@ -87,6 +91,27 @@ pub struct Api {
 	base: String,
 	token: String,
 	pub session: Session,
+}
+
+// This never crosses IPC. Only the checkout URL goes in the remote webview.
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(super) struct BillingHandoff {
+	pub url: String,
+	pub close_token: Option<String>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(untagged)]
+pub enum DiscardOutcome {
+	Discarded { discarded: bool },
+	Pending { pending: bool },
+}
+
+fn canonical_pending_until(value: &str) -> bool {
+	chrono::DateTime::parse_from_rfc3339(value).ok().is_some_and(|date| {
+		date.to_utc().to_rfc3339_opts(chrono::SecondsFormat::Millis, true) == value
+	})
 }
 
 async fn read(mut response: Response, limit: usize) -> Result<Vec<u8>> {
@@ -160,6 +185,11 @@ impl Api {
 			.map_err(|_| "offline")?;
 		let base = format!("{origin}/v1");
 		let mut session: Session = json(client.get(format!("{base}/session")).bearer_auth(&token)).await?;
+		if session.billing.tier.is_some() || session.billing.pending_tier.is_none()
+			|| !session.billing.pending_until.as_deref().is_some_and(canonical_pending_until)
+		{
+			session.billing.pending_until = None;
+		}
 		if session.billing.tier.is_none() || session.billing.paid_until.as_deref()
 			.is_some_and(|value| !value.ends_with('Z') || chrono::DateTime::parse_from_rfc3339(value).is_err())
 		{
@@ -216,10 +246,11 @@ impl Api {
 
 	// The UI sends only a scope and choice. Never accept a caller-provided
 	// target URL, amount, user id, transaction id or a local "paid" flag.
-	pub async fn billing_url(&self, scope: &str, tier: Option<Tier>) -> Result<String> {
+	pub(super) async fn billing_url(&self, scope: &str, tier: Option<Tier>, close_on_exit: bool) -> Result<BillingHandoff> {
 		self.authorize(scope, false)?;
 		let billing = &self.session.billing;
 		let (path, body) = match tier {
+			Some(_) if billing.checkout_checking == Some(true) => return Err("billing_pending"),
 			Some(t) if billing.checkout_enabled && billing.tier.is_none() => {
 				if billing.available_tiers.as_ref().is_some_and(|list| !list.contains(&t)) {
 					return Err("billing_capacity");
@@ -229,10 +260,23 @@ impl Api {
 			None if billing.manage_enabled => ("billing/manage", serde_json::json!({})),
 			_ => return Err("billing_disabled"),
 		};
-		#[derive(Deserialize)]
-		struct Reply { url: String }
-		let req = self.request(Method::POST, path.into()).json(&body);
-		let response = req.send().await.map_err(|_| "offline")?;
+		let attempt_cancel = close_on_exit && tier.is_some();
+		let post = |args: &serde_json::Value| self.request(Method::POST, path.into()).json(args);
+		let mut scoped = body.clone();
+		if attempt_cancel { scoped["closeOnExit"] = true.into(); }
+		let mut response = post(&scoped).send().await.map_err(|_| "offline")?;
+		let mut accept_token = attempt_cancel;
+		if attempt_cancel && response.status().as_u16() == 400 {
+			let bytes = read(response, 1024).await?;
+			let value = serde_json::from_slice::<serde_json::Value>(&bytes).unwrap_or_default();
+			if value["error"].as_str() != Some("invalid_billing_request") {
+				return Err("billing_unavailable");
+			}
+			// An older Worker rejects the unknown field before taking a draft
+			// reservation. Never retry a timeout, conflict or ambiguous response.
+			response = post(&body).send().await.map_err(|_| "offline")?;
+			accept_token = false;
+		}
 		match response.status().as_u16() {
 			200 => {},
 			401 => return Err("unauthorized"),
@@ -248,11 +292,38 @@ impl Api {
 			429 => return Err("limited"),
 			_ => return Err("billing_unavailable"),
 		}
-		let reply: Reply = serde_json::from_slice(&read(response, 1024).await?).map_err(|_| INVALID)?;
+		let mut reply: BillingHandoff = serde_json::from_slice(&read(response, 1024).await?).map_err(|_| INVALID)?;
 		if !approved_handoff(&reply.url, tier.is_none()) {
 			return Err("billing_unavailable");
 		}
-		Ok(reply.url)
+		if !accept_token {
+			reply.close_token = None;
+		} else if reply.close_token.as_deref().is_some_and(|token| !sha(token)) {
+			return Err("billing_unavailable");
+		}
+		Ok(reply)
+	}
+
+	pub async fn discard_checkout_on_close(&self, scope: &str, close_token: &str) -> Result<DiscardOutcome> {
+		self.authorize(scope, false)?;
+		if !sha(close_token) { return Err(INVALID); }
+		if self.session.billing.tier.is_some() || self.session.billing.manage_enabled {
+			return Err("billing_changed");
+		}
+		parse_discard(self.request(Method::POST, "billing/discard-draft".into())
+			.json(&serde_json::json!({ "closeToken": close_token }))).await
+	}
+
+	pub async fn discard_unpaid(&self, scope: &str, tier: Tier, pending_until: &str) -> Result<DiscardOutcome> {
+		self.authorize(scope, false)?;
+		let billing = &self.session.billing;
+		if !canonical_pending_until(pending_until) || billing.tier.is_some() || billing.manage_enabled
+			|| billing.pending_tier != Some(tier) || billing.pending_until.as_deref() != Some(pending_until)
+		{
+			return Err("billing_changed");
+		}
+		parse_discard(self.request(Method::POST, "billing/discard-draft".into())
+			.json(&serde_json::json!({ "tier": tier, "pendingUntil": pending_until }))).await
 	}
 
 	pub async fn library(&self) -> Result<Library> {
@@ -347,6 +418,25 @@ impl Api {
 			return Err(INVALID);
 		}
 		Ok(next)
+	}
+}
+
+async fn parse_discard(req: RequestBuilder) -> Result<DiscardOutcome> {
+	let response = req.send().await.map_err(|_| "offline")?;
+	let status = response.status().as_u16();
+	match status {
+		200 | 202 => {},
+		401 => return Err("unauthorized"),
+		403 | 409 => return Err("billing_changed"),
+		429 => return Err("limited"),
+		_ => return Err("billing_unavailable"),
+	}
+	let value = serde_json::from_slice::<serde_json::Value>(&read(response, 1024).await?).map_err(|_| INVALID)?;
+	if value.as_object().is_none_or(|obj| obj.len() != 1) { return Err(INVALID); }
+	match status {
+		200 if value["discarded"].as_bool() == Some(true) => Ok(DiscardOutcome::Discarded { discarded: true }),
+		202 if value["pending"].as_bool() == Some(true) => Ok(DiscardOutcome::Pending { pending: true }),
+		_ => Err(INVALID),
 	}
 }
 

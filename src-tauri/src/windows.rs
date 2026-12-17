@@ -146,6 +146,9 @@ pub fn on_event(w: &Window, e: &WindowEvent) {
 	let app = w.app_handle();
 	if matches!(e, WindowEvent::CloseRequested { .. } | WindowEvent::Destroyed) {
 		crate::audience::owner_closed(app, &label);
+		if let Some(party) = app.try_state::<crate::party::Party>() {
+			party.checkout.suppress_parent_close(&label);
+		}
 	}
 	if !matches!(e, WindowEvent::Destroyed) {
 		return;
