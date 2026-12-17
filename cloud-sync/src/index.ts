@@ -2,7 +2,7 @@ import { WorkerEntrypoint } from "cloudflare:workers";
 import { authenticate } from "./auth";
 import { eraseUsage, pruneUsage, usageOverview, usageVisit, type UsageConfig } from "./usage";
 import { checkRequestLimit, type RequestLimits } from "./request-limits";
-import { membership, billingAction, discardDraft, billingPreflight, unlinkBilling, webhook } from "./billing";
+import { membership, billingAction, discardDraft, changePlan, billingPreflight, unlinkBilling, webhook } from "./billing";
 import { upload, download, missing, sweep, erase } from "./blobs";
 import { catalog, list, publish, read } from "./decks";
 import { body, hashes, HttpError, json, manifest, type Env } from "./protocol";
@@ -39,7 +39,9 @@ async function sync(req: Request, env: Env & RequestLimits & UsageConfig) {
   if (env.SYNC_ENABLED !== "true") throw new HttpError(503, "unavailable");
   const session = path === "/v1/session" && method === "GET";
   const account = await authenticate(req, env, session);
-  if ((path === "/v1/billing/checkout" || path === "/v1/billing/discard-draft") && method === "POST") {
+  const change = path === "/v1/billing/upgrade-preview" ? "upgrade-preview"
+    : path === "/v1/billing/upgrade" ? "upgrade" : null;
+  if ((path === "/v1/billing/checkout" || path === "/v1/billing/discard-draft" || change) && method === "POST") {
     await checkRequestLimit(env, account, "checkout");
   } else if ((method === "PUT" && /^\/v1\/blobs\/[a-f0-9]{64}$/.test(path)) ||
       (method === "POST" && (path === "/v1/blobs/missing" || /^\/v1\/decks\/[a-zA-Z0-9_-]{1,128}\/revisions$/.test(path)))) {
@@ -59,6 +61,7 @@ async function sync(req: Request, env: Env & RequestLimits & UsageConfig) {
     return json({ accountId: account, canWrite: quotaBytes > 0 && usedBytes <= quotaBytes,
       quotaBytes, usedBytes, billing });
   }
+  if (change && method === "POST") return changePlan(req, env, account, change);
   if (path === "/v1/billing/checkout" && method === "POST") return billingAction(req, env, account, "checkout");
   if (path === "/v1/billing/discard-draft" && method === "POST") return discardDraft(req, env, account);
   if (path === "/v1/billing/manage" && method === "POST") return billingAction(req, env, account, "manage");

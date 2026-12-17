@@ -111,6 +111,18 @@ pub async fn cloud_billing(
 }
 
 #[tauri::command]
+pub async fn cloud_upgrade_preview(window: WebviewWindow, party: State<'_, Party>, scope: String, tier: Tier) -> Result<http::UpgradeQuote> {
+	storage(&window)?;
+	authorized(&party, |api| async move { api.upgrade_preview(&scope, tier).await }).await
+}
+
+#[tauri::command]
+pub async fn cloud_upgrade(window: WebviewWindow, party: State<'_, Party>, scope: String, tier: Tier, quote_id: String) -> Result<()> {
+	storage(&window)?;
+	authorized(&party, |api| async move { api.upgrade(&scope, tier, &quote_id).await }).await
+}
+
+#[tauri::command]
 pub async fn cloud_billing_discard_draft(
 	window: WebviewWindow, party: State<'_, Party>, scope: String, tier: Tier, pending_until: String,
 ) -> Result<DiscardOutcome> {

@@ -52,9 +52,43 @@ pub struct Billing {
 	pub pending_tier: Option<Tier>,
 	#[serde(default, skip_serializing_if = "Option::is_none")]
 	pub pending_until: Option<String>,
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub upgrade_tiers: Option<Vec<Tier>>,
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub upgrade_pending: Option<bool>,
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub upgrade_blocked: Option<String>,
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub upgrade_scheduled: Option<UpgradeSchedule>,
 	// Display only; authorization still uses the ledger-backed tier and can_write.
 	#[serde(default, skip_serializing_if = "Option::is_none")]
 	pub paid_until: Option<String>,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct UpgradeSchedule {
+	pub tier: Tier,
+	pub starts_at: String,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct UpgradeQuote {
+	pub quote_id: String,
+	pub from_tier: Tier,
+	pub tier: Tier,
+	pub now_krw: u32,
+	pub mode: String,
+	pub next_krw: u32,
+	pub next_billed_at: String,
+	pub expires_at: String,
+}
+
+impl Tier {
+	fn monthly(self) -> u32 {
+		match self { Self::Ten => 2900, Self::Fifty => 5900, Self::Hundred => 9900 }
+	}
 }
 
 #[derive(Deserialize, Debug)]
@@ -280,11 +314,15 @@ impl Api {
 		match response.status().as_u16() {
 			200 => {},
 			401 => return Err("unauthorized"),
+			402 => return Err("billing_declined"),
 			409 => {
 				let bytes = read(response, 1024).await?;
 				let value = serde_json::from_slice::<serde_json::Value>(&bytes).unwrap_or_default();
 				return Err(match value["error"].as_str() {
 					Some("billing_pending") => "billing_pending",
+					Some("billing_changed") => "billing_changed",
+					Some("billing_renewal_lock") => "billing_renewal_lock",
+					Some("billing_past_due") => "billing_past_due",
 					Some("billing_not_available") => "billing_capacity",
 					_ => "billing_unavailable",
 				});
@@ -324,6 +362,68 @@ impl Api {
 		}
 		parse_discard(self.request(Method::POST, "billing/discard-draft".into())
 			.json(&serde_json::json!({ "tier": tier, "pendingUntil": pending_until }))).await
+	}
+
+	async fn billing_post<T: DeserializeOwned>(&self, path: &'static str, body: serde_json::Value) -> Result<T> {
+		let response = self.request(Method::POST, path.into()).json(&body).send().await.map_err(|_| "offline")?;
+		match response.status().as_u16() {
+			200 => {},
+			401 => return Err("unauthorized"),
+			402 => return Err("billing_declined"),
+			409 => {
+				let bytes = read(response, 1024).await?;
+				let value = serde_json::from_slice::<serde_json::Value>(&bytes).unwrap_or_default();
+				return Err(match value["error"].as_str() {
+					Some("billing_pending") => "billing_pending",
+					Some("billing_changed") => "billing_changed",
+					Some("billing_renewal_lock") => "billing_renewal_lock",
+					Some("billing_past_due") => "billing_past_due",
+					Some("billing_no_renewal") => "billing_no_renewal",
+					Some("billing_not_available") => "billing_capacity",
+					_ => "billing_unavailable",
+				});
+			},
+			429 => return Err("limited"),
+			_ => return Err("billing_unavailable"),
+		}
+		serde_json::from_slice(&read(response, 1024).await?).map_err(|_| INVALID)
+	}
+
+	fn upgrade_from(&self, scope: &str, tier: Tier) -> Result<Tier> {
+		self.authorize(scope, false)?;
+		let b = &self.session.billing;
+		match b.upgrade_blocked.as_deref() {
+			Some("billing_renewal_lock") => return Err("billing_renewal_lock"),
+			Some("billing_past_due") => return Err("billing_past_due"),
+			Some("billing_no_renewal") => return Err("billing_no_renewal"),
+			Some(_) => return Err("billing_changed"),
+			None => {},
+		}
+		b.tier.filter(|from| from.monthly() < tier.monthly() && b.upgrade_pending == Some(false) && b.upgrade_scheduled.is_none()
+			&& b.upgrade_tiers.as_ref().is_some_and(|choices| choices.contains(&tier))).ok_or("billing_changed")
+	}
+
+	pub async fn upgrade_preview(&self, scope: &str, tier: Tier) -> Result<UpgradeQuote> {
+		let from = self.upgrade_from(scope, tier)?;
+		let quote: UpgradeQuote = self.billing_post("billing/upgrade-preview", serde_json::json!({ "tier": tier })).await?;
+		let expires = chrono::DateTime::parse_from_rfc3339(&quote.expires_at).map_err(|_| INVALID)?;
+		let next = chrono::DateTime::parse_from_rfc3339(&quote.next_billed_at).map_err(|_| INVALID)?;
+		if !sha(&quote.quote_id) || quote.from_tier != from || quote.tier != tier || quote.now_krw != 0 || quote.mode != "next-renewal"
+			|| Some(quote.next_billed_at.as_str()) != self.session.billing.paid_until.as_deref()
+			|| quote.next_krw != tier.monthly() || expires <= chrono::Utc::now() || next <= expires {
+			return Err("billing_changed");
+		}
+		Ok(quote)
+	}
+
+	pub async fn upgrade(&self, scope: &str, tier: Tier, quote_id: &str) -> Result<()> {
+		self.upgrade_from(scope, tier)?;
+		if !sha(quote_id) { return Err(INVALID); }
+		#[derive(Deserialize)]
+		struct Accepted { pending: bool }
+		let reply: Accepted = self.billing_post("billing/upgrade", serde_json::json!({ "tier": tier, "quoteId": quote_id })).await?;
+		// Never grant quota from an HTTP acknowledgement. Re-read the ledger.
+		reply.pending.then_some(()).ok_or("billing_unavailable")
 	}
 
 	pub async fn library(&self) -> Result<Library> {

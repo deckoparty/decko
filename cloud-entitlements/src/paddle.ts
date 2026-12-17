@@ -1,5 +1,6 @@
 import { paddleId, type Price, type Provider } from "./catalog";
 import { hexId, maxTerm, product, subject } from "./receipts";
+import { matchesPlan, type Upgrade } from "./upgrades";
 import { relevantRevenue, revenueSignal, type Signal } from "./revenue";
 
 export const checkoutPage = "https://decko.party/checkout/";
@@ -176,10 +177,16 @@ export interface Snapshot {
 	customer?: string;
 	sku?: string;
 	ends?: number;
+	starts?: number;
+	upgradable?: boolean;
+	pastDue?: boolean;
+	noRenewal?: boolean;
+	renewalConfirmed?: boolean;
+	renewalEnded?: boolean;
 }
 
 // 알림은 재조회 신호일 뿐이다. 서버에서 만든 주문으로만 구독을 찾고 실제 유료 기간만 반영한다.
-export async function reconcile(cfg: Provider, order: Order): Promise<Snapshot> {
+export async function reconcile(cfg: Provider, order: Order, upgrade?: Upgrade): Promise<Snapshot> {
 	const price = cfg.prices.find(p => p.sku === order.price);
 	if (!price || !order.txn) throw Error("unknown_order");
 	const first = row((await api(cfg, "/transactions/" + order.txn)).data);
@@ -197,16 +204,19 @@ export async function reconcile(cfg: Provider, order: Order): Promise<Snapshot> 
 	if (order.customer && customer !== order.customer) return { state: "suspended" };
 	const subscription = row((await api(cfg, "/subscriptions/" + sub)).data);
 	if (subscription.id !== sub || subscription.customer_id !== customerId) return { state: "suspended" };
-	if (subscription.status === "canceled") return { state: "canceled", sub, customer };
+	if (subscription.status === "canceled") return { state: "canceled", sub, customer, renewalEnded: !!upgrade };
 	const item = only(subscription.items);
 	const current = cfg.prices.find(p => p.sku === row(item.price).id);
 	const denied: Snapshot = { state: "suspended", sub, customer, sku: current?.sku ?? order.currentPrice };
+	if (current && matchesItem(subscription, current, cfg) && monthly(subscription.billing_cycle) && subscription.status === "past_due")
+		return { ...denied, pastDue: true };
 	if (!current || !matchesItem(subscription, current, cfg) || !monthly(subscription.billing_cycle)
 		|| item.status !== "active" || subscription.status !== "active") return denied;
 	const period = row(subscription.current_billing_period);
 	const start = time(period.starts_at), end = time(period.ends_at);
 	const change = row(subscription.scheduled_change);
-	const ends = change.action === "cancel" || change.action === "pause" ? Math.min(end, time(change.effective_at)) : end;
+	const noRenewal = change.action === "cancel" || change.action === "pause";
+	const ends = noRenewal ? Math.min(end, time(change.effective_at)) : end;
 	if (!(start <= Date.now() && ends > Date.now() && end - start <= maxTerm)) return denied;
 
 	let txn = first;
@@ -230,7 +240,24 @@ export async function reconcile(cfg: Provider, order: Order): Promise<Snapshot> 
 	if (!Array.isArray(changes.data) || row(row(changes.meta).pagination).has_more !== false) throw Error("invalid_adjustments");
 	// 애매한 부분 환불이나 분쟁은 원본을 대조하기 전까지 보수적으로 중단한다.
 	if (changes.data.some(a => row(a).transaction_id !== txn.id || row(a).status !== "rejected")) return denied;
-	return { state: "active", sub, customer, sku: paid.sku, ends };
+	const totals = row(row(txn.details).totals);
+	const term = { starts: start, ends: end };
+	const upgradable = paid.sku === current.sku && txn.discount_id === null && totals.discount === "0" && totals.credit === "0" &&
+		totals.total === totals.grand_total && matchesPlan(subscription, cfg, order, paid, term);
+	const renewalConfirmed = !!upgrade && upgrade.source === paid.sku && upgrade.target === current.sku &&
+		start === upgrade.starts && end === upgrade.ends && matchesPlan(subscription, cfg, order, current, term);
+	// An independent, fully paid monthly renewal on the bound subscription
+	// grants its verified catalog plan. The reservation is no longer needed.
+	const verifiedPayments = Array.isArray(txn.payments) ? txn.payments.map(row) : [];
+	const capture = time(verifiedPayments.find(entry => entry.status === "captured")?.captured_at);
+	const renewedOnTarget = !!upgrade && capture >= start - 300_000 && capture <= Date.now() + 30_000 &&
+		verifiedPayments.every(p => p.status === "captured" || ((p.status === "canceled" || p.status === "error") && p.captured_at === null)) &&
+		start === upgrade.ends && end === upgrade.nextEnds &&
+		paid.sku === upgrade.target && current.sku === paid.sku && txn.origin === "subscription_recurring" &&
+		txn.discount_id === null && totals.discount === "0" && totals.credit === "0" && totals.total === totals.grand_total;
+	if (upgrade && paid.sku !== upgrade.source && !renewedOnTarget) return denied;
+	const renewalEnded = renewedOnTarget;
+	return { state: "active", sub, customer, sku: paid.sku, ends, starts: start, upgradable, noRenewal, renewalConfirmed, renewalEnded };
 }
 
 // 구매자 정보는 외부 게이트웨이에 돌려주지 않는다. 실제로 연결한 구독에 대한 유지 거래만 허용한다.

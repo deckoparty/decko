@@ -6,7 +6,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { build } from "esbuild";
 import { Miniflare, Response, convertV4MiniflareOptions } from "miniflare";
-import { agePending, entitlementWorker, harness, id } from "./local.mjs";
+import { agePending, entitlementWorker, harness, id, testLedger } from "./local.mjs";
 import { eventually, paddle } from "./provider.mjs";
 
 async function integrated(t) {
@@ -230,4 +230,51 @@ test("authenticated desktop close is a server-confirmed draft cancellation, not 
 	assert.equal(remote.requests.length, 2);
 	assert.equal((await session(second)).quotaBytes, 0);
 	assert.ok(config.PPT_PRICE_100GB);
+});
+
+test("both Workers retain the original paid quota through a no-charge upgrade until the same-subscription renewal is verified", async t => {
+	const { first, second, config, remote, request, relay, mf, options, database, write } = await integrated(t);
+	await mf.setOptions(options({ PPT_ADMISSION_MODE: "metered", PPT_UPGRADES_ENABLED: "renewal" }));
+	const body = (account, path, data, headers) =>
+		request(account, "billing/" + path, "POST", JSON.stringify(data), headers);
+	const session = async account => (await request(account, "session")).json();
+	assert.equal((await body(first, "checkout", { tier: "10gb" })).status, 200);
+	remote.pay();
+	await relay(remote.signal());
+	await eventually(async () => (await session(first)).quotaBytes === 10e9);
+	assert.equal((await write(first)).status, 201);
+	await (await database()).prepare("UPDATE accounts SET used_bytes=? WHERE account_id=?").bind(11e9, first).run();
+	assert.equal((await session(first)).canWrite, false);
+	const preview = await body(first, "upgrade-preview", { tier: "50gb" });
+	assert.equal(preview.status, 200);
+	const { quoteId, mode, nowKrw, nextKrw, nextBilledAt } = await preview.json();
+	assert.deepEqual({ mode, nowKrw, nextKrw, nextBilledAt }, {
+		mode: "next-renewal", nowKrw: 0, nextKrw: 5900, nextBilledAt: remote.subscription.next_billed_at,
+	});
+	assert.equal((await body(second, "upgrade", { tier: "50gb", quoteId })).status, 409);
+	assert.equal((await body(first, "upgrade", { tier: "50gb", quoteId }, { "x-decko-account": second })).status, 403);
+	const res = await body(first, "upgrade", { tier: "50gb", quoteId });
+	assert.equal(res.status, 200);
+	assert.deepEqual(await res.json(), { pending: true });
+	await eventually(async () => (await session(first)).billing.upgradeScheduled?.tier === "50gb");
+	assert.equal((await session(first)).quotaBytes, 10e9);
+	assert.equal((await session(first)).canWrite, false);
+	assert.equal((await session(second)).quotaBytes, 0);
+	const reentry = await body(first, "upgrade", { tier: "50gb", quoteId });
+	assert.equal(reentry.status, 409);
+	assert.equal(remote.updates.length, 1);
+	assert.equal(remote.history.length, 0);
+
+	const start = Date.now() - 1_000, end = start + 30 * 86400000;
+	const ledger = await testLedger(mf);
+	assert.equal(await ledger.testRenewal(remote.sub, start, end), 1);
+	const renewal = remote.renew(config.PPT_PRICE_50GB, { starts_at: new Date(start).toISOString(), ends_at: new Date(end).toISOString() });
+	const signal = remote.signal("transaction.completed", { id: renewal.id, subscription_id: remote.sub });
+	await relay(signal);
+	await relay(signal);
+	await eventually(async () => (await session(first)).quotaBytes === 50e9);
+	assert.equal((await session(first)).canWrite, true);
+	assert.equal((await session(second)).quotaBytes, 0);
+	assert.equal(remote.requests.length, 1);
+	assert.equal(remote.updates.length, 1);
 });

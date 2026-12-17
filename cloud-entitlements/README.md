@@ -66,3 +66,13 @@ npm run test:sync   # 기본 ../cloud-sync, 다른 위치라면 SYNC_PATH로 지
 
 마지막 검증은 데스크톱이 호출하는 API부터 동기화·구독 Worker, D1·R2·SQLite까지 로컬에서 실행한다.
 로그인 및 결제사 응답은 모의 데이터다. 이 테스트는 Paddle의 실제 샌드박스 판매나 운영 배포를 의미하지 않는다.
+
+
+### 기존 구독의 다음 갱신부터 상향
+
+- 기본은 꺼짐. 권한 원장에 `PPT_UPGRADES_ENABLED=renewal`을 설정해야 새 견적·확정을 받는다. 기존 신규 결제, X 미결제 취소, 포털과 동기화 설정은 별도다. 롤백 시 이 변수만 끄면 새 요청은 정지하고 이미 확정한 예약·영수증은 계속 대조한다. 예약 이력이 생긴 뒤에는 이 코드를 모르는 이전 Worker로 롤백하지 않는다.
+- 기존 활성 Decko PPT 구독에서 10→50/100 GB 또는 50→100 GB만 허용한다. Paddle의 [비용 없는 상품 항목 변경](https://developer.paddle.com/api-reference/subscriptions/update-subscription/)을 사용한다. `do_not_bill`은 항목을 변경하되 지금도 다음 회차에도 별도 변경 수수료나 일할 차액을 추가하지 않는다. 다음 회차의 정상 월 구독료만 명시해 동의를 받는다. 결제일, 청구 통화, 상품, 단가, 고객, 결제 수단과 구독 ID를 새로 설정하지 않는다.
+- [Paddle 견적](https://developer.paddle.com/api-reference/subscriptions/preview-subscription-update/)에서 즉시 거래가 없고, 세금 포함 원화 정가·반복 청구·갱신 회차가 일치하는지 검증한다. 만료, 계정 변경, 대기 중 변경, 결제 기한 30분 미만, 판매 중단, 할인/체험/복합 상품 또는 미납이면 새로운 변경을 적용하지 않는다. 확정할 때에도 같은 견적을 다시 검증한다.
+- 수락은 기존 주문에 다음 회차 변경을 먼저 저장하고 동일 구독에 PATCH 한 번만 보낸다. 오류·불명 응답에서 새 요청은 하지 않고 `pending`을 표시한다. Paddle의 실제 항목이 확인되면 `upgradeScheduled`에 적용일을 표시한다.
+- 현재 구독료에 대응하는 기존 저장 용량은 남은 기간 유지한다. 검증된 **같은 구독과 고객, 정확한 다음 청구 기간과 새 상품, 통화·정가와 실제 완납, 환불/분쟁 없음**을 확인한 정상 `subscription_recurring` 영수증만 용량을 늘린다. 단순 구독 갱신 알림, PATCH 응답이나 결제 수단만 바꾼 거래로는 용량을 늘리지 않는다.
+- DO의 신규 테이블은 별도 `renewal_quotes_v1`, `renewal_changes_v1`이다. 기존 매출 원장은 수정하지 않는다. 격리 검증 `npm run typecheck && npm test && npm run test:sync`는 실제 고객·판매·외부 결제를 사용하지 않는다.

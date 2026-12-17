@@ -87,7 +87,7 @@ export class PptBilling extends WorkerEntrypoint<Env> {
 	async fetch(request: Request) {
 		const action = request.url.slice(billing.length);
 		if (request.method !== "POST" || !request.url.startsWith(billing)
-			|| !["webhook", "checkout", "manage", "erase", "can-erase", "discard-draft"].includes(action)) return response(404);
+			|| !["webhook", "checkout", "manage", "erase", "can-erase", "discard-draft", "upgrade-preview", "upgrade"].includes(action)) return response(404);
 		try {
 			const cfg = settings(this.env);
 			if (!cfg) return response(503);
@@ -123,6 +123,17 @@ export class PptBilling extends WorkerEntrypoint<Env> {
 				}
 				return code === 200 ? response(200, { discarded: true }) : response(code, { error: "billing_unavailable" });
 			}
+			if (action === "upgrade-preview" || action === "upgrade") {
+				if (typeof data.tier !== "string" || (action === "upgrade" ? count !== 3 || typeof data.quoteId !== "string" || !hexId.test(data.quoteId) : count !== 2)) return response(400);
+				const result = await cfg.ledger.upgrade(owner, data.tier as string, action === "upgrade" ? data.quoteId as string : null);
+				if (typeof result === "object") return response(200, result);
+				if (typeof result === "string") return response(409, { error: result });
+				if (result === 200) {
+					this.ctx.waitUntil(cfg.ledger.sweep());
+					return response(200, { pending: true });
+				}
+				return response(result, { error: "billing_unavailable" });
+			}
 			if (action === "checkout" ? typeof data.tier !== "string" || (count !== 2 &&
 				(count !== 3 || typeof data.closeOnExit !== "boolean")) : count !== 1) return response(400);
 			if (action === "can-erase") return response(await cfg.ledger.canErase(owner));
@@ -135,7 +146,7 @@ export class PptBilling extends WorkerEntrypoint<Env> {
 	}
 }
 
-// 결제 화면은 주문 일치 여부만 알 수 있고 사용자, 구독 내역이나 결제 키를 읽을 수 없다.
+// 결제 화면에는 일치 여부와 신규 주문의 공개 요금만 보낸다. 계정·구독 내역·결제 키는 보내지 않는다.
 export class BillingGateway extends WorkerEntrypoint<Env> {
 	async fetch(request: Request) {
 		if (request.method !== "POST" || request.url !== billing + "verify") return response(404);
@@ -185,6 +196,7 @@ export class PptSubscriptions extends DurableObject<Env> {
 	read(owner: string) { return this.orders.read(owner); }
 	action(owner: string, tier: string | null, closeOnExit: boolean) { return this.orders.action(owner, tier, closeOnExit); }
 	discard(owner: string, proof: Discard) { return this.orders.discard(owner, proof); }
+	upgrade(owner: string, tier: string, quoteId: string | null) { return this.orders.upgrade(owner, tier, quoteId); }
 	canErase(owner: string) { return this.orders.canErase(owner); }
 	erase(owner: string) { return this.orders.erase(owner); }
 	verify(proof: Proof) { return this.orders.verify(proof); }
