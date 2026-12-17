@@ -60,7 +60,10 @@ struct Store {
 	reject_file_after: Option<usize>,
 	corrupt: bool,
 	reject: bool,
+	billing_posts: Vec<Value>,
 }
+const TEST_CLOSE_TOKEN: &str = "1234567890abcdef1234567890abcdef1234567890abcdef1234567890abcdef";
+const TEST_DRAFT_EXPIRY: &str = "2098-01-01T00:00:00.000Z";
 type Backing = Arc<Mutex<Store>>;
 async fn server(State(store): State<Backing>, headers: HeaderMap, method: Method, uri: Uri, body: Bytes) -> Response {
 	let token = headers["authorization"].to_str().unwrap();
@@ -69,11 +72,14 @@ async fn server(State(store): State<Backing>, headers: HeaderMap, method: Method
 	}
 	let acct = digest(if token == "Bearer other" { b"other" } else { b"first" });
 	if uri.path() == "/v1/session" {
-		let active = token != "Bearer paused" && token != "Bearer pending";
+		let new_draft = token == "Bearer close-draft";
+		let active = token != "Bearer paused" && token != "Bearer pending" && !token.starts_with("Bearer close-");
 		let quota: u64 = if active { 10_000_000_000 } else { 0 };
 		let tier = active.then_some("10gb");
 		return Json(json!({"accountId":acct,"canWrite":active,"usedBytes":0,"quotaBytes":quota,
 			"billing":{"tier":tier,"checkoutEnabled":!active,"manageEnabled":active,
+				"checkoutChecking":(token=="Bearer close-checking").then_some(true),
+				"pendingTier":new_draft.then_some("50gb"),"pendingUntil":new_draft.then_some(TEST_DRAFT_EXPIRY),
 				"availableTiers":(token=="Bearer pending").then_some(vec!["50gb"])}})).into_response();
 	}
 	assert_eq!(headers["x-decko-account"].to_str().unwrap(), acct);
@@ -82,12 +88,37 @@ async fn server(State(store): State<Backing>, headers: HeaderMap, method: Method
 	let parts: Vec<_> = uri.path().trim_start_matches("/v1/").split('/').collect();
 	let reply = match (method, parts.as_slice()) {
 		(Method::POST, ["billing","checkout"]) => {
-			assert_eq!(input(),json!({"tier":"50gb"}));
+			let data = input();
+			db.billing_posts.push(data.clone());
+			if data == json!({"tier":"50gb","closeOnExit":true}) {
+				if token == "Bearer close-conflict" {
+					return (StatusCode::CONFLICT, Json(json!({"error":"billing_pending"}))).into_response();
+				}
+				if token == "Bearer pending" {
+					return (StatusCode::BAD_REQUEST, Json(json!({"error":"invalid_billing_request"}))).into_response();
+				}
+				let proof = if token == "Bearer close-invalid" { TEST_CLOSE_TOKEN.to_ascii_uppercase() } else { TEST_CLOSE_TOKEN.into() };
+				return Json(json!({"url":"https://decko.party/checkout/?_ptxn=txn_0123456789abcdefghijklmnop","closeToken":proof})).into_response();
+			}
+			assert_eq!(data, json!({"tier":"50gb"}));
 			json!({"url":"https://decko.party/checkout/?_ptxn=txn_0123456789abcdefghijklmnop"})
 		},
 		(Method::POST, ["billing","manage"]) => {
 			assert_eq!(input(),json!({}));
 			json!({"url":"https://customer-portal.paddle.com/cpl_0123456789abcdefghijklmnop"})
+		},
+		(Method::POST, ["billing","discard-draft"]) => {
+			let data = input();
+			db.billing_posts.push(data.clone());
+			if token == "Bearer close-draft" {
+				assert_eq!(data, json!({"tier":"50gb","pendingUntil":TEST_DRAFT_EXPIRY}));
+				return Json(json!({"discarded":true})).into_response();
+			}
+			assert_eq!(data, json!({"closeToken":TEST_CLOSE_TOKEN}));
+			if token == "Bearer close-status-mismatch" {
+				return (StatusCode::ACCEPTED, Json(json!({"discarded":true}))).into_response();
+			}
+			return (StatusCode::ACCEPTED, Json(json!({"pending":true}))).into_response();
 		},
 		(Method::GET, ["decks"]) => json!({"decks": db.revisions.last().into_iter().collect::<Vec<_>>() }),
 		(Method::POST, ["blobs", "missing"]) => {
@@ -327,13 +358,13 @@ async fn billing_binds_the_verified_scope_and_does_not_grant_access() {
 	let (url, _) = fake().await;
 	let free = Api::fixture(url.clone(), "paused".into()).await.unwrap();
 	let paid = Api::fixture(url, "valid".into()).await.unwrap();
-	assert_eq!(free.billing_url("different", Some(Tier::Fifty)).await.unwrap_err(), "account");
-	assert_eq!(free.billing_url(&free.scope(), None).await.unwrap_err(), "billing_disabled");
-	assert_eq!(paid.billing_url(&paid.scope(), Some(Tier::Ten)).await.unwrap_err(), "billing_disabled");
-	assert!(free.billing_url(&free.scope(), Some(Tier::Fifty)).await.unwrap().contains("?_ptxn="));
+	assert_eq!(free.billing_url("different", Some(Tier::Fifty), false).await.err(), Some("account"));
+	assert_eq!(free.billing_url(&free.scope(), None, false).await.err(), Some("billing_disabled"));
+	assert_eq!(paid.billing_url(&paid.scope(), Some(Tier::Ten), false).await.err(), Some("billing_disabled"));
+	assert!(free.billing_url(&free.scope(), Some(Tier::Fifty), false).await.unwrap().url.contains("?_ptxn="));
 	assert!(!free.plan().can_write);
 	assert!(free.plan().billing.tier.is_none());
-	assert!(paid.billing_url(&paid.scope(), None).await.unwrap().starts_with("https://customer-portal.paddle.com/"));
+	assert!(paid.billing_url(&paid.scope(), None, false).await.unwrap().url.starts_with("https://customer-portal.paddle.com/"));
 	assert_eq!(paid.plan().billing.tier, Some(Tier::Ten));
 	assert_eq!(paid.plan().quota_bytes, 10_000_000_000);
 }
@@ -345,9 +376,52 @@ async fn legacy_membership_resumes_only_the_unpaid_tier() {
 	let pending = Api::fixture(url, "pending".into()).await.unwrap();
 	assert_eq!(pending.plan().billing.pending_tier, None);
 	assert_eq!(pending.plan().billing.available_tiers, Some(vec![Tier::Fifty]));
-	assert_eq!(pending.billing_url(&pending.scope(), Some(Tier::Ten)).await, Err("billing_capacity"));
-	assert!(pending.billing_url(&pending.scope(), Some(Tier::Fifty)).await.unwrap().starts_with("https://decko.party/checkout/?_ptxn="));
+	assert_eq!(pending.billing_url(&pending.scope(), Some(Tier::Ten), false).await.err(), Some("billing_capacity"));
+	assert!(pending.billing_url(&pending.scope(), Some(Tier::Fifty), false).await.unwrap().url.starts_with("https://decko.party/checkout/?_ptxn="));
 	assert_eq!(pending.plan().quota_bytes, 0);
+}
+
+#[tokio::test]
+async fn only_native_checkout_requests_proof_and_retries_the_legacy_rejection() {
+	use super::http::Tier;
+	let (url, store) = fake().await;
+	let native = Api::fixture(url.clone(), "close-native".into()).await.unwrap();
+	let legacy = Api::fixture(url.clone(), "pending".into()).await.unwrap();
+	let conflict = Api::fixture(url.clone(), "close-conflict".into()).await.unwrap();
+	let checking = Api::fixture(url.clone(), "close-checking".into()).await.unwrap();
+	let invalid = Api::fixture(url, "close-invalid".into()).await.unwrap();
+	let offered = native.billing_url(&native.scope(), Some(Tier::Fifty), true).await.unwrap();
+	assert_eq!(offered.close_token.as_deref(), Some(TEST_CLOSE_TOKEN));
+	assert!(!offered.url.contains(TEST_CLOSE_TOKEN));
+	assert!(native.billing_url(&native.scope(), Some(Tier::Fifty), false).await.unwrap().close_token.is_none());
+	assert!(legacy.billing_url(&legacy.scope(), Some(Tier::Fifty), true).await.unwrap().close_token.is_none());
+	assert_eq!(conflict.billing_url(&conflict.scope(), Some(Tier::Fifty), true).await.err(), Some("billing_pending"));
+	assert_eq!(checking.billing_url(&checking.scope(), Some(Tier::Fifty), true).await.err(), Some("billing_pending"));
+	assert_eq!(serde_json::to_value(checking.plan()).unwrap()["billing"]["checkoutChecking"], true);
+	assert_eq!(invalid.billing_url(&invalid.scope(), Some(Tier::Fifty), true).await.err(), Some("billing_unavailable"));
+	let legacy = json!({"tier":"50gb"});
+	let native = json!({"tier":"50gb","closeOnExit":true});
+	assert_eq!(store.lock().unwrap().billing_posts, [native.clone(),legacy.clone(),native.clone(),legacy,native.clone(),native]);
+}
+
+#[tokio::test]
+async fn discard_uses_only_its_own_bound_proof_and_requires_a_matching_http_receipt() {
+	use super::http::{DiscardOutcome, Tier};
+	let (url, store) = fake().await;
+	let unpaid = Api::fixture(url.clone(), "close-draft".into()).await.unwrap();
+	let native = Api::fixture(url.clone(), "close-native".into()).await.unwrap();
+	let mismatch = Api::fixture(url.clone(), "close-status-mismatch".into()).await.unwrap();
+	let paid = Api::fixture(url, "valid".into()).await.unwrap();
+	assert_eq!(paid.discard_checkout_on_close(&paid.scope(), TEST_CLOSE_TOKEN).await, Err("billing_changed"));
+	assert_eq!(native.discard_checkout_on_close("different", TEST_CLOSE_TOKEN).await, Err("account"));
+	assert_eq!(native.discard_checkout_on_close(&native.scope(), "not-a-token").await, Err(INVALID));
+	assert_eq!(unpaid.discard_unpaid(&unpaid.scope(), Tier::Ten, TEST_DRAFT_EXPIRY).await, Err("billing_changed"));
+	assert_eq!(unpaid.discard_unpaid(&unpaid.scope(), Tier::Fifty, "2098-01-01T00:00:00Z").await, Err("billing_changed"));
+	assert!(store.lock().unwrap().billing_posts.is_empty());
+	assert_eq!(unpaid.discard_unpaid(&unpaid.scope(), Tier::Fifty, TEST_DRAFT_EXPIRY).await, Ok(DiscardOutcome::Discarded { discarded: true }));
+	assert_eq!(native.discard_checkout_on_close(&native.scope(), TEST_CLOSE_TOKEN).await, Ok(DiscardOutcome::Pending { pending: true }));
+	assert_eq!(mismatch.discard_checkout_on_close(&mismatch.scope(), TEST_CLOSE_TOKEN).await, Err(INVALID));
+	assert_eq!(store.lock().unwrap().billing_posts.len(), 3);
 }
 
 #[test]

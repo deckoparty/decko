@@ -9,7 +9,7 @@ import { Miniflare, Response, convertV4MiniflareOptions } from "miniflare";
 import { agePending, entitlementWorker, harness, id } from "./local.mjs";
 import { eventually, paddle } from "./provider.mjs";
 
-test("마지막 자리를 잡은 만료 주문의 실제 결제를 인정하고, 구매·저장 중지와 환불에도 덱을 내보낸다", async t => {
+async function integrated(t) {
 	const folder = resolve(process.env.SYNC_PATH || "../cloud-sync");
 	const remote = paddle();
 	remote.config.PPT_PROMISED_BYTES_LIMIT = "100000000000";
@@ -52,13 +52,18 @@ test("마지막 자리를 잡은 만료 주문의 실제 결제를 인정하고,
 		const response = await mf.dispatchFetch("https://sync.decko.party/v1/billing/webhook", event);
 		assert.equal(response.status, 200);
 	};
-	const request = (account, path, method = "GET", body) => mf.dispatchFetch("https://sync.decko.party/v1/" + path, {
-		method, body, headers: { authorization: sessions.get(account), "x-decko-account": account, "x-pro": "true" },
+	const request = (account, path, method = "GET", body, headers = {}) => mf.dispatchFetch("https://sync.decko.party/v1/" + path, {
+		method, body, headers: { authorization: sessions.get(account), "x-decko-account": account, "x-pro": "true", ...headers },
 	});
 	const canWrite = async account => (await (await request(account, "session")).json()).canWrite;
 	const file = { path: "deck.json", sha256: createHash("sha256").update("{}").digest("hex"), size: 2 };
 	const path = "blobs/" + file.sha256;
 	const write = account => request(account, path, "PUT", "{}");
+	return { first, second, config, remote, request, relay, canWrite, mf, options, database, file, path, write };
+}
+
+test("마지막 자리를 잡은 만료 주문의 실제 결제를 인정하고, 구매·저장 중지와 환불에도 덱을 내보낸다", async t => {
+	const { first, second, config, remote, request, relay, canWrite, mf, options, database, file, path, write } = await integrated(t);
 	assert.equal(await canWrite(first), false);
 	const offered = async account => (await (await request(account, "session")).json()).billing.availableTiers;
 	assert.deepEqual(await offered(second), ["10gb", "50gb", "100gb"]);
@@ -141,4 +146,88 @@ test("마지막 자리를 잡은 만료 주문의 실제 결제를 인정하고,
 	assert.equal((await request(first, "decks/demo/revisions/1")).status, 200);
 	assert.equal(await (await request(first, path)).text(), "{}");
 	assert.equal((await request(second, path)).status, 404);
+});
+
+test("authenticated desktop close is a server-confirmed draft cancellation, not a paid grant or a replay", async t => {
+	const { config, first, second, remote, request, relay, write, mf, options } = await integrated(t);
+	await mf.setOptions(options({ PPT_ADMISSION_MODE: "metered", PPT_PROMISED_BYTES_LIMIT: "0" }));
+	const post = (name, args, account = first, headers) => request(account, "billing/" + name, "POST", JSON.stringify(args), headers);
+	const session = async (account = first) => (await request(account, "session")).json();
+	const open = options => post("checkout", { tier: "50gb", ...options });
+	assert.deepEqual((await session()).billing.availableTiers, ["10gb", "50gb", "100gb"]);
+	const initial = await open({ closeOnExit: true });
+	assert.equal(initial.status, 200);
+	assert.equal(initial.headers.get("cache-control"), "private, no-store");
+	const checkout = await initial.json();
+	assert.match(checkout.closeToken, /^[0-9a-f]{64}$/);
+	assert.equal(checkout.url, "https://decko.party/checkout/?_ptxn=" + remote.txn);
+	const firstDraft = (await session()).billing;
+	assert.equal(firstDraft.pendingTier, "50gb");
+	assert.equal(firstDraft.pendingUntil, undefined);
+	assert.equal(JSON.stringify(firstDraft).includes(checkout.closeToken), false);
+	assert.equal((await post("discard-draft", { closeToken: checkout.closeToken }, second)).status, 409);
+	assert.equal((await post("discard-draft", { closeToken: checkout.closeToken }, first, { Origin: "https://decko.party" })).status, 401);
+	assert.equal((await post("discard-draft", { closeToken: checkout.closeToken }, second, { "x-decko-account": first })).status, 403);
+	assert.equal((await post("discard-draft", { closeToken: checkout.closeToken, accountId: first })).status, 400);
+	assert.equal((await post("checkout", { tier: "50gb", closeOnExit: true, txn: remote.txn })).status, 400);
+	assert.deepEqual(await (await open({ closeOnExit: false })).json(), { url: checkout.url });
+	assert.equal((await post("discard-draft", { closeToken: checkout.closeToken })).status, 409);
+
+	const { closeToken } = await (await open({ closeOnExit: true })).json();
+	const entered = Promise.withResolvers(), release = Promise.withResolvers();
+	remote.onCancel = async () => {
+		entered.resolve();
+		await release.promise;
+		remote.first.status = "canceled";
+		return remote.first;
+	};
+	const clearing = post("discard-draft", { closeToken });
+	try {
+		await entered.promise;
+		const s = await session();
+		assert.equal(s.quotaBytes, 0);
+		assert.equal(s.billing.checkoutChecking, true);
+		assert.equal(s.billing.checkoutEnabled, false);
+		assert.deepEqual(s.billing.availableTiers, []);
+		const verify = await post("discard-draft", { closeToken });
+		assert.equal(verify.status, 202);
+		assert.deepEqual(await verify.json(), { pending: true });
+		const blocked = await post("checkout", { tier: "100gb", closeOnExit: true });
+		assert.equal(blocked.status, 409);
+		assert.deepEqual(await blocked.json(), { error: "billing_pending" });
+		assert.equal((await write(first)).status, 403);
+	} finally { release.resolve(); }
+	const canceled = await clearing;
+	assert.equal(canceled.status, 200);
+	assert.deepEqual(await canceled.json(), { discarded: true });
+	assert.deepEqual((await session()).billing.availableTiers, ["10gb", "50gb", "100gb"]);
+	assert.equal((await session()).billing.checkoutChecking, undefined);
+	assert.equal((await post("discard-draft", { closeToken })).status, 200);
+	assert.equal(remote.calls.filter(c => c.startsWith("PATCH ")).length, 1);
+	assert.equal(remote.requests.length, 1);
+
+	const next = await (await post("checkout", { tier: "100gb", closeOnExit: true })).json();
+	assert.notEqual(next.url, checkout.url);
+	assert.equal((await post("discard-draft", { closeToken })).status, 409);
+	remote.first.status = "paid";
+	const pending = await post("discard-draft", { closeToken: next.closeToken });
+	assert.equal(pending.status, 202);
+	assert.deepEqual(await pending.json(), { pending: true });
+	assert.equal((await session()).billing.checkoutChecking, true);
+	assert.equal((await write(first)).status, 403);
+	remote.pay();
+	await relay(remote.signal());
+	await eventually(async () => (await session()).billing.tier === "100gb");
+	const active = await session();
+	assert.equal(active.quotaBytes, 100_000_000_000);
+	assert.equal(active.billing.checkoutChecking, undefined);
+	assert.equal(active.billing.pendingTier, undefined);
+	assert.equal(active.billing.paidUntil, remote.subscription.current_billing_period.ends_at);
+	assert.equal((await write(first)).status, 201);
+	assert.equal((await write(second)).status, 403);
+	assert.equal((await post("discard-draft", { closeToken: next.closeToken })).status, 409);
+	assert.equal(remote.calls.filter(c => c.startsWith("PATCH ")).length, 1);
+	assert.equal(remote.requests.length, 2);
+	assert.equal((await session(second)).quotaBytes, 0);
+	assert.ok(config.PPT_PRICE_100GB);
 });

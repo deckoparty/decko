@@ -80,7 +80,7 @@ export type CloudPlan = {
 	scope: string; accountHint: string; canWrite: boolean; usedBytes: number; quotaBytes: number;
 	billing: {
 		tier: CloudTier | null; checkoutEnabled: boolean; manageEnabled: boolean; availableTiers?: CloudTier[];
-		paidUntil?: string; pendingTier?: CloudTier;
+		paidUntil?: string; pendingTier?: CloudTier; pendingUntil?: string; checkoutChecking?: boolean;
 	};
 };
 export type CloudLibrary = { scope: string; canWrite: boolean; usedBytes: number; quotaBytes: number; decks: CloudDeck[] };
@@ -102,6 +102,8 @@ export const api = {
 	// Native opens a validated first-party checkout or Paddle customer portal.
 	// The desktop UI receives neither a login credential nor a payment URL.
 	cloudBilling: (scope: string, tier: CloudTier | null, browser = false) => invoke<void>("cloud_billing", { scope, tier, browser }),
+	cloudDiscardDraft: (scope: string, tier: CloudTier, pendingUntil: string) =>
+		invoke<{ discarded: true } | { pending: true }>("cloud_billing_discard_draft", { scope, tier, pendingUntil }),
 	cloudRun: (dir: string, optIn: string | null) => invoke<{ deckId: string; revision: number; received: boolean }>("cloud_run", { dir, optIn }),
 	cloudDisconnect: (dir: string) => invoke<void>("cloud_disconnect", { dir }),
 	cloudRestore: (scope: string, deckId: string, revision: number, dest: string, follow: boolean) =>

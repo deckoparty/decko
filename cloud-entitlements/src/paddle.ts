@@ -56,6 +56,51 @@ function initial(data: Row, order: string, cfg: Provider, price: Price) {
 		matchesItem(data, price, cfg);
 }
 
+// A draft can exist before Paddle collects an address or computes totals.
+function ownedDraft(data: Row, price: Price, cfg: Provider, order: Order) {
+	return data.id === order.txn && initial(data, order.id, cfg, price) &&
+		data.discount_id === null && draftState(data);
+}
+
+function draftState(data: Row) { return data.status === "draft" || data.status === "ready"; }
+
+function unpaid(data: Row) {
+	return data.subscription_id === null && data.billed_at === null && Array.isArray(data.payments) &&
+		data.payments.every(p => {
+			const payment = row(p);
+			return (payment.status === "canceled" || payment.status === "error") && payment.captured_at === null;
+		});
+}
+
+function paymentSeen(data: Row) {
+	return data.status === "paid" || data.status === "completed" ||
+		(Array.isArray(data.payments) && data.payments.some(p => {
+			const attempt = row(p);
+			return attempt.status === "captured" && Number.isFinite(time(attempt.captured_at));
+		}));
+}
+
+function canceled(data: Row, price: Price, cfg: Provider, order: Order) {
+	return !order.sub && !order.customer && data.id === order.txn && initial(data, order.id, cfg, price) &&
+		data.status === "canceled" && unpaid(data);
+}
+
+// The caller commits a non-retryable local hold synchronously immediately
+// before PATCH. An error after that point is read-only until terminal proof.
+export async function discardDraft(cfg: Provider, price: Price, order: Order, reserve: () => boolean) {
+	if (!order.txn || order.sub || order.customer) return "unconfirmed";
+	const path = "/transactions/" + order.txn;
+	const inspect = (data: Row) =>
+		data.id === order.txn && initial(data, order.id, cfg, price) && paymentSeen(data) ? "payment-seen"
+			: canceled(data, price, cfg, order) ? "canceled" : "unconfirmed";
+	const before = row((await api(cfg, path)).data), state = inspect(before);
+	if (state !== "unconfirmed") return state;
+	if (!ownedDraft(before, price, cfg, order) || !unpaid(before) || !reserve()) return "unconfirmed";
+	const patched = row((await api(cfg, path, "PATCH", { status: "canceled" })).data);
+	if (patched.id !== order.txn || patched.status !== "canceled") return "unconfirmed";
+	return inspect(row((await api(cfg, path)).data));
+}
+
 export async function createCheckout(cfg: Provider, price: Price, order: string) {
 	const txn = row((await api(cfg, "/transactions", "POST", {
 		items: [{ price_id: price.sku, quantity: 1 }], currency_code: "KRW",
@@ -67,7 +112,7 @@ export async function createCheckout(cfg: Provider, price: Price, order: string)
 	return txn.id;
 }
 
-export type Event = { id: string; transaction: string; subscription: string; adverse: boolean; revenue?: Signal; revenueRelevant?: boolean };
+export type Event = { id: string; transaction: string; subscription: string; adverse: boolean; paymentReported: boolean; revenue?: Signal; revenueRelevant?: boolean };
 
 // Paddle의 수신 키 문자열 그대로, 원본 바이트와 5초 허용 오차로 검증한다. 키 회전 시 h1은 여러 개일 수 있다.
 export async function webhook(req: Request, cfg: Provider): Promise<Event | number> {
@@ -102,12 +147,13 @@ export async function webhook(req: Request, cfg: Provider): Promise<Event | numb
 	} catch { return 400; }
 	const { event_id: id, event_type: type } = message;
 	if (!paddleId(id, "evt") || typeof type !== "string") return 400;
-	if (!/^(transaction\.(completed|canceled|past_due|payment_failed)|subscription\.\w+|adjustment\.(created|updated))$/.test(type)) return 200;
+	if (!/^(transaction\.(paid|completed|canceled|past_due|payment_failed)|subscription\.\w+|adjustment\.(created|updated))$/.test(type)) return 200;
 	const data = row(message.data);
 	const t = type.startsWith("transaction.") ? data.id : data.transaction_id;
 	const s = type.startsWith("subscription.") ? data.id : data.subscription_id;
 	if (!paddleId(t, "txn") && !paddleId(s, "sub")) return 400;
 	return { id, transaction: paddleId(t, "txn") ? t : "", subscription: paddleId(s, "sub") ? s : "",
+		paymentReported: type === "transaction.paid" || type === "transaction.completed",
 		adverse: /adjustment\.|\.(canceled|paused|past_due|payment_failed)$/.test(type), revenue: revenueSignal(message), revenueRelevant: relevantRevenue(message) };
 }
 
@@ -125,7 +171,7 @@ function captured(txn: Row, price: Price, cfg: Provider) {
 }
 
 export interface Snapshot {
-	state: "canceled" | "pending" | "active" | "suspended";
+	state: "canceled" | "pending" | "processing" | "payment-seen" | "active" | "suspended";
 	sub?: string;
 	customer?: string;
 	sku?: string;
@@ -138,21 +184,15 @@ export async function reconcile(cfg: Provider, order: Order): Promise<Snapshot> 
 	if (!price || !order.txn) throw Error("unknown_order");
 	const first = row((await api(cfg, "/transactions/" + order.txn)).data);
 	if (first.id !== order.txn || !initial(first, order.id, cfg, price)) return { state: "suspended" };
-	if (!order.sub && first.status === "canceled" && first.subscription_id === null &&
-		Array.isArray(first.payments) && first.payments.every(p => row(p).status === "canceled" || row(p).status === "error"))
-		return { state: "canceled" };
-	if (!order.sub && (first.status === "draft" || first.status === "ready") && first.subscription_id === null) {
-		if (order.created + draftLifetime <= Date.now() && cfg.enabled) {
-			// 결제가 끝나지 않은 당사 주문만 만료시킨다. 구독 해지 요청은 절대 보내지 않는다.
-			const result = row((await api(cfg, "/transactions/" + order.txn, "PATCH", { status: "canceled" })).data);
-			// PATCH 응답만으로 약속을 풀지 않는다. 다음 원본 재조회가 취소·무결제를 함께 확인해야 한다.
-			if (result.id !== order.txn || result.status !== "canceled") throw Error("unconfirmed_cancellation");
-		}
-		return { state: "pending" };
-	}
+	if (canceled(first, price, cfg, order)) return { state: "canceled" };
+	// Host checkout and cancellation stay locked while authentication, capture,
+	// billing, or the shape of the provider response is uncertain. Cron is
+	// read-only here; expiry claims enter the same explicit cancellation path.
+	if (!order.sub && draftState(first) && first.subscription_id === null)
+		return { state: paymentSeen(first) ? "payment-seen" : ownedDraft(first, price, cfg, order) && unpaid(first) ? "pending" : "processing" };
 	const sub = first.subscription_id, customerId = first.customer_id;
 	if (!paddleId(sub, "sub") || !paddleId(customerId, "ctm") || !captured(first, price, cfg) ||
-		(order.sub && sub !== order.sub)) return { state: "suspended" };
+		(order.sub && sub !== order.sub)) return { state: order.sub ? "suspended" : paymentSeen(first) ? "payment-seen" : "processing" };
 	const customer = await subject("customer:" + customerId, cfg.pepper);
 	if (order.customer && customer !== order.customer) return { state: "suspended" };
 	const subscription = row((await api(cfg, "/subscriptions/" + sub)).data);

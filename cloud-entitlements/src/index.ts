@@ -3,7 +3,7 @@ import { endpoint, hexId, product, receive, subject, type Verified } from "./rec
 
 import { catalog, provider, type Config } from "./catalog";
 import { webhook, type Event } from "./paddle";
-import { Orders, type Proof } from "./orders";
+import { Orders, type Discard, type Proof } from "./orders";
 import { RevenueJournal, revenueConfig, revenueEndpoint, type RevenueEnv, type Signal } from "./revenue";
 
 interface Env extends Config, RevenueEnv {
@@ -68,6 +68,11 @@ export class BillingReceipts extends WorkerEntrypoint<Env> {
 
 const billing = "https://billing.internal/v1/";
 
+function canonicalDate(value: string) {
+	const instant = Date.parse(value);
+	return value.length === 24 && Number.isFinite(instant) && new Date(instant).toISOString() === value;
+}
+
 async function readObject(request: Request) {
 	const body = await request.text();
 	if (body.length > 2048) return null;
@@ -82,7 +87,7 @@ export class PptBilling extends WorkerEntrypoint<Env> {
 	async fetch(request: Request) {
 		const action = request.url.slice(billing.length);
 		if (request.method !== "POST" || !request.url.startsWith(billing)
-			|| !["webhook", "checkout", "manage", "erase", "can-erase"].includes(action)) return response(404);
+			|| !["webhook", "checkout", "manage", "erase", "can-erase", "discard-draft"].includes(action)) return response(404);
 		try {
 			const cfg = settings(this.env);
 			if (!cfg) return response(503);
@@ -102,14 +107,30 @@ export class PptBilling extends WorkerEntrypoint<Env> {
 				return response(200);
 			}
 			const data = await readObject(request);
-			if (!data || typeof data.accountId !== "string" || !hexId.test(data.accountId)
-				|| Object.keys(data).length !== (action === "checkout" ? 2 : 1)
-				|| (action === "checkout" && typeof data.tier !== "string")) return response(400);
+			if (!data || typeof data.accountId !== "string" || !hexId.test(data.accountId)) return response(400);
+			const count = Object.keys(data).length;
 			const owner = await subject(data.accountId, cfg.pepper);
+			if (action === "discard-draft") {
+				const { closeToken, tier, pendingUntil } = data;
+				const proof = count === 2 && typeof closeToken === "string" && hexId.test(closeToken) ? { closeToken }
+					: count === 3 && typeof tier === "string" && typeof pendingUntil === "string" && canonicalDate(pendingUntil)
+						? { tier, pendingUntil } : null;
+				if (!proof) return response(400);
+				const code = await cfg.ledger.discard(owner, proof);
+				if (code === 202) {
+					this.ctx.waitUntil(cfg.ledger.sweep());
+					return response(202, { pending: true });
+				}
+				return code === 200 ? response(200, { discarded: true }) : response(code, { error: "billing_unavailable" });
+			}
+			if (action === "checkout" ? typeof data.tier !== "string" || (count !== 2 &&
+				(count !== 3 || typeof data.closeOnExit !== "boolean")) : count !== 1) return response(400);
 			if (action === "can-erase") return response(await cfg.ledger.canErase(owner));
 			if (action === "erase") return response(await cfg.ledger.erase(owner));
-			const result = await cfg.ledger.action(owner, action === "checkout" ? data.tier as string : null);
-			return typeof result === "string" ? response(200, { url: result }) : response(result, { error: "billing_unavailable" });
+			const result = await cfg.ledger.action(owner, action === "checkout" ? data.tier as string : null, data.closeOnExit === true);
+			if (typeof result === "object") return response(200, result);
+			if (result === "billing_pending") return response(409, { error: result });
+			return response(result, { error: "billing_unavailable" });
 		} catch { return response(503); }
 	}
 }
@@ -162,7 +183,8 @@ export class PptSubscriptions extends DurableObject<Env> {
 	}
 
 	read(owner: string) { return this.orders.read(owner); }
-	action(owner: string, tier: string | null) { return this.orders.action(owner, tier); }
+	action(owner: string, tier: string | null, closeOnExit: boolean) { return this.orders.action(owner, tier, closeOnExit); }
+	discard(owner: string, proof: Discard) { return this.orders.discard(owner, proof); }
 	canErase(owner: string) { return this.orders.canErase(owner); }
 	erase(owner: string) { return this.orders.erase(owner); }
 	verify(proof: Proof) { return this.orders.verify(proof); }

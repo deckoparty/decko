@@ -8,7 +8,7 @@ mod model;
 mod tests;
 
 use crate::{party::Party, sync, windows};
-use http::{Api, Library, PlanStatus, Tier};
+use http::{Api, DiscardOutcome, Library, PlanStatus, Tier};
 use tauri_plugin_opener::OpenerExt;
 use model::Result;
 use std::path::{Path, PathBuf};
@@ -94,18 +94,32 @@ pub async fn cloud_billing(
 	let _guard = checkout::OPENING.try_lock().map_err(|_| "busy")?;
 	let party = party.inner();
 	let epoch = party.billing_epoch();
+	let closes_here = tier.is_some() && browser != Some(true);
 	authorized(party, |api| async move {
-		let url = api.billing_url(&scope, tier).await?;
+		let handoff = api.billing_url(&scope, tier, closes_here).await?;
 		party.billing_handoff(&epoch, || {
 			if tier.is_some() {
-				if browser != Some(true) {
-					return party.checkout.open(&window, &scope, &url, epoch.clone());
+				if closes_here {
+					return party.checkout.open(&window, &scope, &handoff.url, handoff.close_token, epoch.clone());
 				}
 				// A provider that needs a browser must not leave two payment surfaces open.
 				checkout::dismiss(&window, &scope)?;
 			}
-			window.opener().open_url(url, None::<&str>).map_err(|_| "browser")
+			window.opener().open_url(handoff.url, None::<&str>).map_err(|_| "browser")
 		})
+	}).await
+}
+
+#[tauri::command]
+pub async fn cloud_billing_discard_draft(
+	window: WebviewWindow, party: State<'_, Party>, scope: String, tier: Tier, pending_until: String,
+) -> Result<DiscardOutcome> {
+	storage(&window)?;
+	let _guard = checkout::OPENING.try_lock().map_err(|_| "busy")?;
+	authorized(&party, |api| async move {
+		let result = api.discard_unpaid(&scope, tier, &pending_until).await?;
+		let _ = checkout::dismiss(&window, &scope);
+		Ok(result)
 	}).await
 }
 
