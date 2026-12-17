@@ -1,3 +1,4 @@
+import { registerSignal, signalReport, pruneSignals, type SignalsConfig } from "./product-signals";
 import { WorkerEntrypoint } from "cloudflare:workers";
 import { authenticate } from "./auth";
 import { eraseUsage, pruneUsage, usageOverview, usageVisit, type UsageConfig } from "./usage";
@@ -30,10 +31,16 @@ export class PptAnalyticsRead extends WorkerEntrypoint<Env & UsageConfig> {
   overview() { return usageOverview(this.env); }
 }
 
-async function sync(req: Request, env: Env & RequestLimits & UsageConfig) {
+// Isolated, read-only service binding. This is not a public HTTP report route.
+export class PptSignalsRead extends WorkerEntrypoint<SignalsConfig> {
+  signals() { return signalReport(this.env); }
+}
+
+async function sync(req: Request, env: Env & RequestLimits & UsageConfig & SignalsConfig) {
   const url = new URL(req.url);
   const path = url.pathname;
   const method = req.method;
+  if (path === "/v1/analytics/signals") return registerSignal(req, env);
   if (path === "/v1/analytics/visit" && method === "POST" && !url.search) return usageVisit(req, env);
   if (path === "/v1/billing/webhook" && method === "POST" && !url.search) return webhook(req, env);
   if (env.SYNC_ENABLED !== "true") throw new HttpError(503, "unavailable");
@@ -109,6 +116,6 @@ export default {
     }
   },
   async scheduled(_controller, env) {
-    await Promise.all([env.SYNC_ENABLED === "true" ? sweep(env) : undefined, pruneUsage(env)]);
+    await Promise.all([env.SYNC_ENABLED === "true" ? sweep(env) : undefined, pruneUsage(env), pruneSignals(env)]);
   },
-} satisfies ExportedHandler<Env & RequestLimits & UsageConfig>;
+} satisfies ExportedHandler<Env & RequestLimits & UsageConfig & SignalsConfig>;
