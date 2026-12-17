@@ -2,7 +2,7 @@ import { WorkerEntrypoint } from "cloudflare:workers";
 import { authenticate } from "./auth";
 import { eraseUsage, pruneUsage, usageOverview, usageVisit, type UsageConfig } from "./usage";
 import { checkRequestLimit, type RequestLimits } from "./request-limits";
-import { membership, billingAction, discardDraft, changePlan, billingPreflight, unlinkBilling, webhook } from "./billing";
+import { membership, billingAction, discardDraft, changePlan, billingPreflight, unlinkBilling, webhook, redeemVoucher } from "./billing";
 import { upload, download, missing, sweep, erase } from "./blobs";
 import { catalog, list, publish, read } from "./decks";
 import { body, hashes, HttpError, json, manifest, type Env } from "./protocol";
@@ -41,7 +41,10 @@ async function sync(req: Request, env: Env & RequestLimits & UsageConfig) {
   const account = await authenticate(req, env, session);
   const change = path === "/v1/billing/upgrade-preview" ? "upgrade-preview"
     : path === "/v1/billing/upgrade" ? "upgrade" : null;
-  if ((path === "/v1/billing/checkout" || path === "/v1/billing/discard-draft" || change) && method === "POST") {
+  const redeem = path === "/v1/billing/redeem" && method === "POST";
+  if (redeem && (env.PPT_BILLING_ENV !== "sandbox" || env.PPT_SUBSCRIPTION_OFFICE !== "staged-v1" || !env.PPT_VOUCHER_REDEEMER))
+    throw new HttpError(404, "not_found");
+  if ((redeem || path === "/v1/billing/checkout" || path === "/v1/billing/discard-draft" || change) && method === "POST") {
     await checkRequestLimit(env, account, "checkout");
   } else if ((method === "PUT" && /^\/v1\/blobs\/[a-f0-9]{64}$/.test(path)) ||
       (method === "POST" && (path === "/v1/blobs/missing" || /^\/v1\/decks\/[a-zA-Z0-9_-]{1,128}\/revisions$/.test(path)))) {
@@ -57,10 +60,11 @@ async function sync(req: Request, env: Env & RequestLimits & UsageConfig) {
   }
   const usedBytes = state?.used_bytes ?? 0;
   if (session) {
-    const { billing, quotaBytes } = await membership(env, account);
+    const { billing, quotaBytes, voucher } = await membership(env, account);
     return json({ accountId: account, canWrite: quotaBytes > 0 && usedBytes <= quotaBytes,
-      quotaBytes, usedBytes, billing });
+      quotaBytes, usedBytes, billing, ...(voucher && { voucher }) });
   }
+  if (redeem) return redeemVoucher(req, env, account);
   if (change && method === "POST") return changePlan(req, env, account, change);
   if (path === "/v1/billing/checkout" && method === "POST") return billingAction(req, env, account, "checkout");
   if (path === "/v1/billing/discard-draft" && method === "POST") return discardDraft(req, env, account);

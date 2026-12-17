@@ -2,6 +2,7 @@ import { body, bytes, type Env, HttpError, json, privateHeaders } from "./protoc
 
 const productUrl = "https://entitlements.internal/v1/decko_ppt/";
 const billingUrl = "https://billing.internal/v1/";
+const voucherUrl = "https://ppt-subscriptions.internal/v1/redeem";
 const closeId = /^[a-f0-9]{64}$/;
 const canonicalDate = (value: unknown): value is string => typeof value === "string" && value.length === 24 &&
   Number.isFinite(Date.parse(value)) && new Date(value).toISOString() === value;
@@ -28,10 +29,39 @@ function configured(env: Env) {
     && (env.PPT_BILLING_ENV === "live" || env.PPT_BILLING_ENV === "sandbox");
 }
 
+function voucherEnabled(env: Env) {
+  return env.PPT_BILLING_ENV === "sandbox" && env.PPT_SUBSCRIPTION_OFFICE === "staged-v1" &&
+    !!env.PPT_VOUCHER_REDEEMER;
+}
+type Voucher = { redeemAvailable: boolean; grant?: { tier: Tier; until: string } };
+
+export async function redeemVoucher(req: Request, env: Env, account: string) {
+  if (!voucherEnabled(env)) throw new HttpError(404, "not_found");
+  if (req.headers.get("content-type")?.split(";")[0] !== "application/json") throw new HttpError(400, "voucher_invalid");
+  const input = await body(req, 128);
+  if (!input || typeof input !== "object" || Array.isArray(input) || Object.keys(input).length !== 1 ||
+    !("code" in input) || typeof input.code !== "string" || !/^DP-G-[A-F0-9]{48}$/.test(input.code))
+    throw new HttpError(400, "voucher_invalid");
+  // Recognition of the private binding alone does not authorize code redemption on an account.
+  const state = await membership(env, account);
+  if (!state.voucher || (!state.voucher.redeemAvailable && !state.voucher.grant))
+    throw new HttpError(404, "voucher_invalid");
+  const response = await env.PPT_VOUCHER_REDEEMER!.fetch(voucherUrl, {
+    method: "POST", redirect: "manual", headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ accountId: account, code: input.code }),
+  });
+  if (response.status === 404) throw new HttpError(404, "voucher_invalid");
+  if (response.status === 429) throw new HttpError(429, "rate_limited");
+  if (response.status !== 200) throw new HttpError(503, "voucher_unavailable");
+  const accepted = await response.json<{ active?: unknown }>();
+  if (accepted.active !== true) throw new HttpError(503, "voucher_unavailable");
+  return json({ active: true });
+}
+
 // Only a bound, authenticated billing ledger can grant a tier. Fail closed
 // on old annual grants, missing fields, bad account/price mappings, or expiry.
 export async function membership(env: Env, account: string) {
-  const result: { quotaBytes: number; billing: {
+  const result: { quotaBytes: number; voucher?: Voucher; billing: {
     tier: Tier | null; checkoutEnabled: boolean; manageEnabled: boolean; availableTiers?: Tier[];
     paidUntil?: string; checkoutChecking?: boolean; pendingTier?: Tier; pendingUntil?: string;
     upgradeTiers?: Tier[]; upgradePending?: boolean; upgradeScheduled?: { tier: Tier; startsAt: string }; upgradeBlocked?: "billing_past_due" | "billing_renewal_lock" | "billing_no_renewal";
@@ -88,6 +118,25 @@ export async function membership(env: Env, account: string) {
       const choices = value.upgradeTiers;
       if (from && Array.isArray(choices) && choices.every(tier) && !billing.upgradePending && !billing.upgradeBlocked && !billing.upgradeScheduled) {
         billing.upgradeTiers = Object.keys(tiers).filter(tier).filter(t => tiers[t] > tiers[from] && choices.includes(t));
+      }
+    }
+  }
+  if (voucherEnabled(env) && value.voucher && typeof value.voucher === "object") {
+    const code = value.voucher as Record<string, unknown>;
+    if (typeof code.redeemAvailable === "boolean") {
+      result.voucher = { redeemAvailable: code.redeemAvailable };
+      if (code.grant && typeof code.grant === "object") {
+        const grant = code.grant as Record<string, unknown>;
+        if (tier(grant.tier) && grant.quotaBytes === tiers[grant.tier] && liveDate(grant.until)) {
+          result.quotaBytes = Math.max(result.quotaBytes, tiers[grant.tier]);
+          result.voucher.grant = { tier: grant.tier, until: grant.until };
+          result.voucher.redeemAvailable = false;
+          // The temporary quota is not a billing tier, renewal or pending purchase.
+          if (!result.billing.tier && !result.billing.pendingTier) {
+            result.billing.checkoutEnabled = false;
+            result.billing.availableTiers = [];
+          }
+        }
       }
     }
   }

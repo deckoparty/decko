@@ -270,15 +270,29 @@ export class PptSubscriptions extends DurableObject<Env> {
 		return input.action === "issue" ? vouchers.issue(input.actor,input.requestId,input.tier,input.grantDays)
 			: vouchers.revoke(input.actor,input.id,input.requestId);
 	}
-	officeRedeem(owner: string, code: string) { return this.vouchers().redeem(owner,code); }
+	officeRedeem(owner: string, code: string) {
+		return this.vouchers().redeem(owner,code, tier => {
+			const plan = catalog(this.env)?.prices.find(p => p.tier === tier);
+			const paid = this.orders.read(owner);
+			return !!plan && plan.quotaBytes > paid.quotaBytes && !paid.checkoutChecking &&
+				!paid.pendingTier && !paid.upgradePending && !paid.upgradeScheduled;
+		});
+	}
 	read(owner: string) {
 		const paid = this.orders.read(owner);
 		if (!stagedOffice(this.env)) return paid;
 		const grant = this.vouchers().active(owner);
 		const plan = grant && catalog(this.env)?.prices.find(p=>p.tier===grant.tier);
-		if (!plan || !grant || plan.quotaBytes <= paid.quotaBytes) return paid;
-		return { tier:plan.tier,quotaBytes:plan.quotaBytes,status:"active",expiresAt:new Date(grant.until).toISOString(),
-			checkoutEnabled:false,availableTiers:[],manageEnabled:paid.manageEnabled };
+		return {
+			...paid,
+			voucher: {
+				redeemAvailable: !grant && paid.quotaBytes < 100_000_000_000 &&
+					!paid.checkoutChecking && !paid.pendingTier && !paid.upgradePending && !paid.upgradeScheduled,
+				...(plan && grant && { grant: {
+					tier: plan.tier, quotaBytes: plan.quotaBytes, until: new Date(grant.until).toISOString(),
+				} }),
+			},
+		};
 	}
 	action(owner: string, tier: string | null, closeOnExit: boolean) { return this.orders.action(owner, tier, closeOnExit); }
 	discard(owner: string, proof: Discard) { return this.orders.discard(owner, proof); }

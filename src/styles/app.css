@@ -3253,3 +3253,11 @@ textarea.field { height: auto; padding: 8px 10px; line-height: 1.5; resize: vert
 .cl-nudge-x { position: absolute; top: 4px; right: 4px; border: 0; background: none; color: var(--dim, #777); font-size: 16px; line-height: 1; padding: 2px 6px; cursor: pointer; }
 .cl-nudge-go { margin-top: 3px; border: 1px solid var(--accent); background: transparent; color: var(--accent); border-radius: 7px; padding: 6px 8px; font-size: 12px; cursor: pointer; }
 .cl-nudge-go:hover { background: color-mix(in srgb, var(--accent) 10%, transparent); }
+
+/* A finite access code is not a monthly plan or Paddle checkout. */
+.account-voucher { display:grid; gap:6px; min-width:0; margin-block:12px; }
+.account-voucher label { font-weight:650; }
+.account-voucher > div { display:grid; grid-template-columns:minmax(0,1fr) auto; gap:8px; }
+.account-voucher input { width:100%; min-width:0; min-height:42px; padding-inline:11px; border-radius:9px; font:inherit; }
+.account-voucher button { min-height:42px; white-space:nowrap; }
+.account-voucher-grant { min-height:44px; }

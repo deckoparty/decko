@@ -89,6 +89,24 @@ impl Tier {
 	fn monthly(self) -> u32 {
 		match self { Self::Ten => 2900, Self::Fifty => 5900, Self::Hundred => 9900 }
 	}
+	fn quota(self) -> u64 {
+		match self { Self::Ten => 10_000_000_000, Self::Fifty => 50_000_000_000, Self::Hundred => 100_000_000_000 }
+	}
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct CodeGrant {
+	pub tier: Tier,
+	pub until: String,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct Voucher {
+	pub redeem_available: bool,
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub grant: Option<CodeGrant>,
 }
 
 #[derive(Deserialize, Debug)]
@@ -99,6 +117,8 @@ pub struct Session {
 	pub used_bytes: u64,
 	pub quota_bytes: u64,
 	pub billing: Billing,
+	#[serde(default)]
+	pub voucher: Option<Voucher>,
 }
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -109,6 +129,8 @@ pub struct PlanStatus {
 	pub used_bytes: u64,
 	pub quota_bytes: u64,
 	pub billing: Billing,
+	#[serde(skip_serializing_if = "Option::is_none")]
+	pub voucher: Option<Voucher>,
 }
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -229,12 +251,17 @@ impl Api {
 		{
 			session.billing.paid_until = None;
 		}
-		let expected: u64 = match session.billing.tier {
-			None => 0,
-			Some(Tier::Ten) => 10_000_000_000,
-			Some(Tier::Fifty) => 50_000_000_000,
-			Some(Tier::Hundred) => 100_000_000_000,
-		};
+		let mut expected = session.billing.tier.map_or(0, Tier::quota);
+		if let Some(voucher) = &session.voucher {
+			if let Some(grant) = &voucher.grant {
+				let valid = chrono::DateTime::parse_from_rfc3339(&grant.until)
+					.is_ok_and(|until| until > chrono::Utc::now() && grant.until.len() == 24 && grant.until.ends_with('Z'));
+				if voucher.redeem_available || !valid {
+					return Err(INVALID);
+				}
+				expected = expected.max(grant.tier.quota());
+			}
+		}
 		if !sha(&session.account_id) || session.quota_bytes != expected
 			|| session.can_write && (expected == 0 || session.used_bytes > expected) {
 			return Err(INVALID);
@@ -253,7 +280,7 @@ impl Api {
 		if self.scope() != expected {
 			return Err("account");
 		}
-		if write && self.session.billing.tier.is_some() && self.session.used_bytes > self.session.quota_bytes {
+		if write && self.session.quota_bytes > 0 && self.session.used_bytes > self.session.quota_bytes {
 			return Err("quota");
 		}
 		if write && !self.session.can_write {
@@ -275,7 +302,34 @@ impl Api {
 			used_bytes: self.session.used_bytes,
 			quota_bytes: self.session.quota_bytes,
 			billing: self.session.billing.clone(),
+			voucher: self.session.voucher.clone(),
 		}
+	}
+
+	pub async fn redeem_voucher(&self, scope: &str, code: &str) -> Result<()> {
+		self.authorize(scope, false)?;
+		if !self.session.voucher.as_ref().is_some_and(|voucher| voucher.redeem_available) {
+			return Err("voucher_unavailable");
+		}
+		if !code.strip_prefix("DP-G-").is_some_and(|suffix| suffix.len() == 48 &&
+			suffix.bytes().all(|b| b.is_ascii_digit() || (b'A'..=b'F').contains(&b))) {
+			return Err("voucher_invalid");
+		}
+		let response = self.request(Method::POST, "billing/redeem".into())
+			.json(&serde_json::json!({ "code": code })).send().await.map_err(|_| "voucher_unavailable")?;
+		match response.status().as_u16() {
+			200 => {},
+			400 | 404 => return Err("voucher_invalid"),
+			401 => return Err("unauthorized"),
+			429 => return Err("limited"),
+			_ => return Err("voucher_unavailable"),
+		}
+		#[derive(Deserialize)]
+		#[serde(deny_unknown_fields)]
+		struct Accepted { active: bool }
+		let result: Accepted = serde_json::from_slice(&read(response, 512).await?).map_err(|_| INVALID)?;
+		// UI re-reads authorization from the server; a POST acknowledgement grants nothing locally.
+		result.active.then_some(()).ok_or("voucher_unavailable")
 	}
 
 	// The UI sends only a scope and choice. Never accept a caller-provided

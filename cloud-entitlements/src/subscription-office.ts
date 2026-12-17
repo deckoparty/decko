@@ -218,7 +218,7 @@ export class PptVouchers {
       return { ...authority, state: 'revoked' as const, item: publicGift(this.byId(id)!, at) };
     });
   }
-  async redeem(target: string, raw: string) {
+  async redeem(target: string, raw: string, canUse: (tier: Tier) => boolean = () => true) {
     if (!hexId.test(target) || !voucherCode.test(raw)) return 'invalid';
     const hash = await hashVoucher(raw);
     return this.storage.transactionSync(() => {
@@ -238,7 +238,7 @@ export class PptVouchers {
       const [row] = this.sql.exec<Row>(`SELECT ${projection} FROM gift_codes_v1 WHERE digest=?`, hash).toArray();
       if (!row || row.revoked !== null) return 'invalid';
       if (row.used !== null) return row.target === target && (row.until ?? 0) > now ? 'active' : 'invalid';
-      if (row.expires <= now || this.active(target)) return 'invalid';
+      if (row.expires <= now || this.active(target) || !canUse(row.tier)) return 'invalid';
       this.sql.exec('UPDATE gift_codes_v1 SET target=?,used=?,until=? WHERE id=? AND used IS NULL', target, now, now+row.days*day, row.id);
       return 'active';
     });
