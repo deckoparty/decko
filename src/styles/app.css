@@ -3164,6 +3164,80 @@ textarea.field { height: auto; padding: 8px 10px; line-height: 1.5; resize: vert
 .cloud-plan .cloud-buy:focus-visible { outline: 1.5px solid var(--accent); outline-offset: 2px; }
 .cloud-plan .cloud-caption { line-height: 1.5; margin: 14px 0; color: var(--dim); }
 
+/* One account, one plan, per-deck sync. Keep the review in the dialog
+   so a different price cannot be accepted in a detached confirmation. */
+.decko-account {
+	/* Same call to action as the approved decko.party payment handoff, on
+	   the application's own surfaces. The dark ink is deliberate in both themes. */
+	--checkout-action: #f9543b;
+	--checkout-action-ink: #2a0d06;
+	min-width: 0;
+}
+.settings .account-wordmark, .settings .account-pending, .settings .account-action .link, .settings .account-pending .link {
+	display: inline-flex; align-items: center; gap: 5px;
+}
+.settings .account-wordmark { gap: 8px; }
+.settings .account-pending { flex-wrap: wrap; gap: 12px; font-size: 12px; font-variant-numeric: tabular-nums; }
+.settings .account-pending [role=status] { font-weight: 550; }
+.settings .cloud-plan .account-action .cloud-buy {
+	height: auto; min-height: 36px; max-width: 100%; white-space: normal; padding: 8px 16px;
+	border-radius: 999px; font-weight: 650; color: var(--checkout-action-ink); background: var(--checkout-action);
+	border: 0; transition: background-color .14s;
+}
+.settings .cloud-plan .account-action .cloud-buy:hover:not(:disabled) {
+	opacity: 1; background: color-mix(in srgb, var(--checkout-action) 83%, white);
+}
+.settings .decko-account .cloud-plan[aria-busy="true"] .account-pending .link svg { animation: account-wait .9s linear infinite; }
+@keyframes account-wait { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) {
+	.settings .cloud-plan .account-action .cloud-buy { transition: none; }
+	.settings .decko-account .cloud-plan[aria-busy="true"] .account-pending .link svg { animation: none; }
+}
+@media (forced-colors: active) {
+	.settings .cloud-plan .account-action .cloud-buy, .settings .decko-account .cloud-tiers button[aria-pressed="true"] { outline: 2px solid Highlight; }
+}
+.settings .pane:has(.decko-account) { padding-bottom: 40px; }
+.settings .decko-account .note { color: var(--dim); white-space: normal; overflow-wrap: anywhere; }
+.settings .account-identity { padding: 6px 0 18px; gap: 14px; }
+.settings .account-identity b { letter-spacing: -0.01em; }
+.settings .account-title, .settings .account-action, .settings .account-local {
+	display: flex; flex-wrap: wrap; gap: 8px 12px; align-items: center;
+}
+.settings .account-title { justify-content: space-between; min-height: 28px; margin: 15px 0 6px; }
+.settings .account-title h4 { margin: 0; font-size: 14px; font-weight: 650; }
+.settings .account-title h4:focus, .settings .account-identity:focus { outline: none; }
+.settings .account-title h4:focus-visible { text-decoration: underline; text-underline-offset: 4px; }
+.settings .account-action { justify-content: flex-end; margin-top: 12px; }
+.settings .account-action > .note { flex: 1 1 180px; line-height: 1.5; text-wrap: pretty; word-break: keep-all; }
+.settings .account-local > span:first-child { flex-shrink: 0; }
+.settings .decko-account .cloud-usage { padding: 4px 0; gap: 6px; }
+.settings .decko-account .cloud-usage > div { flex-wrap: wrap; gap: 6px; }
+.settings .decko-account .cloud-message:empty { display: none; }
+.settings .cloud-plan .cloud-message[data-error] {
+	margin-top: 12px; padding: 9px 12px; color: var(--text); background: var(--raise);
+	border-radius: var(--r-float); word-break: keep-all; text-wrap: pretty;
+}
+.settings .cloud-plan .cloud-message[data-error] span { font-size: 12.5px; }
+.settings .decko-account .cloud-tiers button { position: relative; border: 1px solid var(--hair); background: transparent; font-variant-numeric: tabular-nums; }
+.settings .decko-account .cloud-tiers button[aria-pressed="true"] span { color: var(--text); }
+.settings .decko-account .cloud-tiers button[aria-pressed="true"] {
+	background: color-mix(in srgb, var(--accent) 6%, transparent); border-color: transparent;
+}
+.settings .decko-account .cloud-tiers button[aria-pressed="true"]::after {
+	content: ""; position: absolute; right: 16px; top: 14px; width: 5px; height: 10px;
+	border: solid var(--accent); border-width: 0 2px 2px 0; rotate: 45deg;
+}
+.settings .decko-account .cloud-tiers button:disabled:not([aria-pressed="true"]) { color: var(--dim); }
+.settings .decko-account .cloud-tiers button:hover:not(:disabled):not([aria-pressed="true"]) { background: var(--raise); }
+.settings .account-sync { border-top: 1px solid var(--hair); margin-top: 18px; }
+.settings .account-sync p { margin: 4px 0 8px; }
+.settings .account-sync .sync-facts {
+	display: grid; gap: 3px; margin: 10px 0 2px;
+	font-size: 12px; line-height: 1.55; color: var(--dim);
+	word-break: keep-all; overflow-wrap: anywhere;
+}
+.settings .decko-account button:focus-visible { outline: 1.5px solid var(--accent); outline-offset: 2px; }
+
 /* 처음 화면 왼쪽 아래 클라우드 안내 (CloudNudge.tsx) */
 .cl-nudge { position: relative; margin: 0 2px 10px; padding: 11px 12px 12px; border: 1px solid var(--hair); border-radius: 10px; background: var(--bg); display: grid; gap: 5px; font-size: 12px; }
 .cl-nudge b { font-size: 12.5px; padding-right: 16px; }

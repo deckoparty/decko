@@ -9,7 +9,7 @@ import { isMain } from "../lib/windows";
 
 const messages: Record<string, [string, string]> = {
 	unavailable: ["이 버전은 아직 클라우드에 연결되지 않았습니다.", "Cloud isn’t configured for this build."],
-	unauthorized: ["기본 창의 일반 설정에서 Decko Party에 로그인하세요.", "Sign in to Decko Party in General in the main window."],
+	unauthorized: ["기본 창의 설정 > Decko 계정에서 로그인하세요.", "Sign in under Settings > Decko account in the main window."],
 	account: ["다른 계정에 연결된 덱입니다. 기존 계정으로 로그인하세요.", "Sign in with the account this deck is linked to."],
 	offline: ["연결이 끊겼습니다. 이 기기에서는 계속 편집할 수 있습니다.", "Offline. Your local deck is still editable."],
 	busy: ["다른 동기화가 끝나면 다시 시도하세요.", "Another sync is in progress."],
@@ -46,7 +46,10 @@ const explain = (reason: string, ko: boolean) => messages[reason]?.[ko ? 0 : 1] 
 
 // Don't open a second copy over the user's working deck. Every restore lands in
 // a fresh directory and window. Linking from another device is a separate action.
-export function CloudSync({ onAccount, onPlan }: { onAccount: () => void; onPlan?: () => void }) {
+export function CloudSync({ onAccount, onPlan, embedded = false, localOnly = false, scope, onUsage }: {
+	onAccount: () => void; onPlan?: () => void; embedded?: boolean; localOnly?: boolean; scope?: string;
+	onUsage?: (library: CloudLibrary) => void;
+}) {
 	const dir = useDeck((s) => s.dir || null);
 	const title = useDeck((s) => s.deck?.title);
 	const editing = useDeck((s) => !!(s.line?.sian || s.running || s.busy));
@@ -60,13 +63,19 @@ export function CloudSync({ onAccount, onPlan }: { onAccount: () => void; onPlan
 	const working = useRef(false);
 	const link = local?.link;
 
-	async function load(id: number) {
+	async function load(id: number, updateUsage = false) {
 		const state = await api.cloudStatus(dir);
 		if (generation.current !== id) return;
 		setLocal(state);
+		// A logged-out or offline user must still be able to disconnect a
+		// local deck without requesting the previous account's cloud catalog.
+		if (localOnly) return;
 		if (!state.configured) throw "unavailable";
 		const library = await api.cloudLibrary();
-		if (generation.current === id) setLib(library);
+		if (generation.current !== id) return;
+		if (scope && library.scope !== scope) throw "account";
+		setLib(library);
+		if (updateUsage) onUsage?.(library);
 	}
 	async function perform(action?: () => Promise<void>) {
 		if (working.current) return;
@@ -77,7 +86,7 @@ export function CloudSync({ onAccount, onPlan }: { onAccount: () => void; onPlan
 		setSynced(false);
 		try {
 			if (action) await action();
-			if (generation.current === id) await load(id);
+			if (generation.current === id) await load(id, !!action);
 		} catch (e) {
 			if (generation.current !== id) return;
 			// A first PUT may have been interrupted. Re-read its pending link so
@@ -98,7 +107,7 @@ export function CloudSync({ onAccount, onPlan }: { onAccount: () => void; onPlan
 		setLocal(undefined);
 		void perform();
 		return () => { generation.current++; working.current = false; };
-	}, [dir]);
+	}, [dir, localOnly]);
 	const run = () => perform(async () => {
 		if (!lib?.canWrite || !dir || editing) return;
 		const result = await api.cloudRun(dir, link ? null : lib.scope);
@@ -118,7 +127,7 @@ export function CloudSync({ onAccount, onPlan }: { onAccount: () => void; onPlan
 		: !link.revision ? (ko ? "첫 전송 대기" : "Waiting for first upload")
 		: (success ? ko ? "동기화됨" : "Synced" : ko ? "연결됨" : "Linked") + " · v" + link.revision;
 	return <section className="cloud" aria-busy={busy}>
-		{lib && <div className="cloud-line">
+		{lib && !embedded && <div className="cloud-line">
 			<div className="cloud-item">
 				<b>{lib.canWrite ? "Decko Cloud" : ko ? "읽기 전용" : "Read only"}</b>
 				<span className="note">{space(lib.usedBytes)}{lib.quotaBytes ? " / " + space(lib.quotaBytes) : ko ? " 보관 중" : " saved"}</span>
@@ -130,7 +139,7 @@ export function CloudSync({ onAccount, onPlan }: { onAccount: () => void; onPlan
 			<div className="cloud-item">
 				<b>{title || (ko ? "현재 덱" : "Current deck")}</b>
 				<span role="status" className={success ? "note ok" : "note"}>{subtitle}</span>
-				{!link && <>
+				{!link && !embedded && <>
 					<span className="note">{syncLimits(ko)}</span>
 					<span className="note">{syncScope(ko)}</span>
 				</>}
@@ -147,7 +156,7 @@ export function CloudSync({ onAccount, onPlan }: { onAccount: () => void; onPlan
 				<button className="ghost" onClick={() => perform()}>{ko ? "다시 확인" : "Check again"}</button>}
 		</div>}
 		{lib && <>
-			<h4>{ko ? "클라우드에 있는 덱" : "Cloud decks"}</h4>
+			{(!embedded || dir) && <h4>{ko ? "클라우드에 있는 덱" : "Cloud decks"}</h4>}
 			{!lib.decks.length && <p className="note">{ko ? "덱을 열고 동기화를 켜면 다른 기기에서도 열 수 있습니다." : "Open a deck and enable sync to use it on another device."}</p>}
 			{lib.decks.map((d) => <div className="cloud-line" key={d.deckId}>
 				<div className="cloud-item">

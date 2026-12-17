@@ -1,4 +1,5 @@
 // Paid, private document sync, independent of peer collaboration.
+pub(crate) mod checkout;
 mod client;
 mod http;
 mod local;
@@ -86,13 +87,25 @@ pub async fn cloud_plan(window: WebviewWindow, party: State<'_, Party>) -> Resul
 }
 
 #[tauri::command]
-pub async fn cloud_billing(window: WebviewWindow, party: State<'_, Party>, scope: String, tier: Option<Tier>) -> Result<()> {
+pub async fn cloud_billing(
+	window: WebviewWindow, party: State<'_, Party>, scope: String, tier: Option<Tier>, browser: Option<bool>,
+) -> Result<()> {
 	storage(&window)?;
-	static OPENING: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
-	let _guard = OPENING.try_lock().map_err(|_| "busy")?;
-	authorized(&party, |api| async move {
+	let _guard = checkout::OPENING.try_lock().map_err(|_| "busy")?;
+	let party = party.inner();
+	let epoch = party.billing_epoch();
+	authorized(party, |api| async move {
 		let url = api.billing_url(&scope, tier).await?;
-		window.opener().open_url(url, None::<&str>).map_err(|_| "browser")
+		party.billing_handoff(&epoch, || {
+			if tier.is_some() {
+				if browser != Some(true) {
+					return party.checkout.open(&window, &scope, &url, epoch.clone());
+				}
+				// A provider that needs a browser must not leave two payment surfaces open.
+				checkout::dismiss(&window, &scope)?;
+			}
+			window.opener().open_url(url, None::<&str>).map_err(|_| "browser")
+		})
 	}).await
 }
 

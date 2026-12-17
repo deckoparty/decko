@@ -1,24 +1,29 @@
-import { useCallback, useEffect, useRef, useState } from "react";
-import { api, type CloudPlan, type CloudTier } from "../lib/api";
-import { monthly, space, syncLimits, syncScope, tiers } from "../lib/plan";
+import { useEffect, useRef, useState } from "react";
+import accountMark from "../assets/decko-party.svg";
+import type { CloudTier } from "../lib/api";
+import { useDeck } from "../lib/store";
+import { PartyAccount, type Session } from "./PartyAccount";
+import { CloudSync } from "./CloudSync";
+import { useCloudBilling } from "./useCloudBilling";
+import { monthly, space, syncScope, tiers } from "../lib/plan";
 import { useSettings } from "../lib/settings";
 import { isMain } from "../lib/windows";
 
 const messages: Record<string, [string, string]> = {
-	unauthorized: ["기본 창의 일반 설정에서 Decko Party에 로그인하세요.", "Sign in to Decko Party in General in the main window."],
+	unauthorized: ["기본 창의 Decko 계정에서 로그인하세요.", "Sign in under Decko account in the main window."],
 	account: ["계정이 바뀌어 결제 확인을 중단했습니다. 현재 계정을 확인하세요.", "Account changed. Verify the current account before continuing."],
 	unavailable: ["이 버전에서는 클라우드 구독을 시작할 수 없습니다.", "Cloud subscriptions aren’t available in this build."],
 	offline: ["서버에 연결할 수 없습니다. 로컬 덱은 계속 편집할 수 있습니다.", "Offline. You can still edit local decks."],
 	billing_disabled: ["지금은 이 계정에서 결제를 시작할 수 없습니다.", "Billing isn’t available for this account right now."],
 	billing_unavailable: ["결제 경로를 확인할 수 없습니다. 잠시 후 다시 시도하세요.", "Couldn’t verify the billing page. Try again later."],
-	billing_capacity: ["이 요금제는 지금 신규 구독을 받을 수 없습니다. 다시 확인해 주세요.", "This tier isn’t accepting new subscriptions right now. Check again later."],
+	billing_capacity: ["현재 선택할 수 없는 요금제입니다. 구독 상태를 다시 확인하세요.", "This plan is unavailable. Check your subscription again."],
 	billing_pending: ["처리 중인 구독을 먼저 확인하세요.", "Check the pending subscription before trying again."],
+	checkout_window: ["앱에서 결제창을 열 수 없어요. 다시 시도하거나 브라우저에서 열어주세요.", "Checkout couldn’t open in the app. Try again or use your browser."],
 	browser: ["기본 브라우저를 열지 못했습니다.", "Couldn’t open your default browser."],
 	busy: ["계정 확인이 진행 중입니다.", "Another account request is in progress."],
 	limited: ["잠시 후 다시 확인하세요.", "Try again later."],
 };
 
-type Pending = { scope: string; tier: CloudTier | null };
 function LocalDeckPlan({ ko }: { ko: boolean }) {
 	return <div className="cloud-line">
 		<div className="cloud-item">
@@ -46,146 +51,151 @@ function PlanPreview({ ko }: { ko: boolean }) {
 	</section>;
 }
 
-type PlanActions = { onAccount: () => void; onCloud: () => void };
-export function PlanPane({ cloudReady, ...actions }: PlanActions & { cloudReady: boolean }) {
+type Anchor = "plan" | "cloud" | undefined;
+
+export function AccountPane({ cloudReady, anchor }: { cloudReady: boolean; anchor: Anchor }) {
 	const ko = useSettings((s) => s.s.lang === "ko");
-	// The public catalog is offline. Do not even mount account/checkout effects
-	// unless this distribution was built with the verified sync origin.
-	return cloudReady ? <AccountPlans {...actions} ko={ko} /> : <PlanPreview ko={ko} />;
+	const [session, setSession] = useState<Session>(isMain ? "loading" : "signed-in");
+	const [revision, setRevision] = useState(0);
+	const [locked, setLocked] = useState(false);
+	const identity = useRef<HTMLDivElement>(null);
+	const reload = () => {
+		setSession(isMain ? "loading" : "signed-in");
+		setRevision((n) => n + 1);
+		identity.current?.focus();
+	};
+	// Local-only distributions never mount authentication or checkout effects.
+	if (!cloudReady) return <PlanPreview ko={ko} />;
+	return <div className="decko-account">
+		<div className="cloud-line account-identity" tabIndex={-1} ref={identity}>
+			<b className="account-wordmark"><img src={accountMark} width={24} height={22} alt="" />decko.party</b>
+			{isMain ? <PartyAccount key={revision} onSession={setSession} locked={locked} /> :
+				<span className="note">{ko ? "로그인과 로그아웃은 기본 창의 Decko 계정에서 할 수 있습니다." : "Sign in or out under Decko account in the main window."}</span>}
+		</div>
+		<AccountPlans key={revision + ":" + session} {...{ session, ko, anchor, reload, setLocked }} />
+	</div>;
 }
 
-function AccountPlans({ onAccount, onCloud, ko }: PlanActions & { ko: boolean }) {
-	const [info, setInfo] = useState<CloudPlan>();
-	const [error, setError] = useState("");
-	const [checking, setChecking] = useState(true);
-	const [opening, setOpening] = useState(false);
-	const [pending, setPending] = useState<Pending>();
-	const [tier, setTier] = useState<CloudTier>("10gb");
-	const generation = useRef(0);
-	const working = useRef(false);
-
-	// Browser success, tab focus, timers and app-local Pro toggles never grant
-	// entitlement. Only a new, same-account server response changes the view.
-	const refresh = useCallback(async (expected?: Pending) => {
-		if (working.current) return;
-		working.current = true;
-		const id = ++generation.current;
-		setChecking(true);
-		try {
-			const next = await api.cloudPlan();
-			if (id !== generation.current) return;
-			if (expected && next.scope !== expected.scope) throw "account";
-			setInfo(next);
-			setError("");
-			if (expected && (expected.tier === null || next.billing.tier !== null)) setPending(undefined);
-		} catch (e) {
-			if (id !== generation.current) return;
-			setInfo(undefined);
-			setError(String(e));
-			if (e === "account" || e === "unauthorized") setPending(undefined);
-		} finally {
-			if (id === generation.current) { working.current = false; setChecking(false); }
-		}
-	}, []);
+function AccountPlans({ session, ko, anchor, reload, setLocked }: {
+	session: Session; ko: boolean; anchor: Anchor; reload: () => void; setLocked: (value: boolean) => void;
+}) {
+	const { info, pending, job, error, choice, select, open, refresh, onUsage } =
+		useCloudBilling(session === "signed-in");
+	const hasDeck = useDeck((s) => !!s.dir);
+	const plan = useRef<HTMLHeadingElement>(null);
+	const sync = useRef<HTMLHeadingElement>(null);
+	const busy = !!job;
 	useEffect(() => {
-		void refresh();
-		return () => { generation.current++; working.current = false; };
-	}, [refresh]);
+		if (anchor && session !== "loading") (anchor === "cloud" ? sync : plan).current?.focus({ preventScroll: true });
+	}, [anchor, session]);
 	useEffect(() => {
-		if (!pending) return;
-		const check = () => { if (!document.hidden) void refresh(pending); };
-		addEventListener("focus", check);
-		addEventListener("online", check);
-		const timers = pending.tier ? [4000, 12000, 30000, 60000, 120000].map((ms) => setTimeout(check, ms)) : [];
-		return () => {
-			timers.forEach(clearTimeout);
-			removeEventListener("focus", check);
-			removeEventListener("online", check);
-		};
-	}, [pending, refresh]);
+		setLocked(busy && job !== "read");
+		return () => setLocked(false);
+	}, [job, busy, setLocked]);
 
-	async function open(choice: CloudTier | null) {
-		if (!info || working.current || pending) return;
-		working.current = true;
-		const id = ++generation.current;
-		setOpening(true);
-		setError("");
-		try {
-			await api.cloudBilling(info.scope, choice);
-			if (id === generation.current) setPending({ scope: info.scope, tier: choice });
-		} catch (e) {
-			if (id !== generation.current) return;
-			setError(String(e));
-			if (e === "billing_pending") setPending({ scope: info.scope, tier: choice });
-			else if (e !== "billing_capacity") setInfo(undefined);
-		} finally {
-			if (id === generation.current) { working.current = false; setOpening(false); }
-		}
-	}
-
-	const availableTiers = info?.billing.availableTiers;
-	const canChoose = (choice: CloudTier) => availableTiers?.includes(choice) ?? true;
-	const selection = canChoose(tier) ? tier : availableTiers?.[0] ?? tier;
-	const selected = tiers.find((p) => p.id === selection)!;
-	const current = tiers.find((p) => p.id === info?.billing.tier);
-	const paidThrough = current && info?.billing.paidUntil ? new Date(info.billing.paidUntil) : undefined;
-	const subscribe = !!info && !current && info.billing.checkoutEnabled && canChoose(selection) && !pending && !opening && !checking;
+	const billing = info?.billing;
+	const current = tiers.find((p) => p.id === billing?.tier);
+	const paidThrough = current && billing?.paidUntil ? new Date(billing.paidUntil) : undefined;
+	// A current or newly created order can be retried, not canceled or switched.
+	// Older servers confirm the existing checkout by limiting available tiers.
+	const pendingTier = billing?.pendingTier ?? (pending?.kind === "checkout" ? pending.tier : undefined);
+	const draft = tiers.find((p) => p.id === pendingTier);
+	const blocked = pending?.kind === "verify";
+	const available = billing?.availableTiers;
+	const canChoose = (id: CloudTier) => {
+		if (!billing || blocked || current) return false;
+		return billing.checkoutEnabled && !billing.manageEnabled &&
+			(!draft || draft.id === id) && (!available || available.includes(id));
+	};
+	const chosen = choice ?? draft?.id ?? pending?.tier;
+	const selected = tiers.find((t) => t.id === chosen && canChoose(t.id)) ?? tiers.find((t) => canChoose(t.id));
+	const retry = !!draft || pending?.kind === "checkout" || error === "checkout_window" || error === "browser";
+	const date = (v: Date) => v.toLocaleDateString(ko ? "ko-KR" : "en", { dateStyle: "medium" });
 	const message = messages[error]?.[ko ? 0 : 1] ?? (ko ? "구독 정보를 확인하지 못했습니다." : "Couldn’t verify the subscription.");
-	return <section className="cloud cloud-plan" aria-busy={opening || checking}>
-		<LocalDeckPlan ko={ko} />
-		<div className="cloud-line">
-			<div className="cloud-item">
-				<b>Decko Cloud{current ? " · " + current.gb + " GB" : ""}</b>
-				<span className="note">{info ? "Decko Party · " + info.accountHint : ko ? "여러 기기에서 같은 덱을 이어서 편집하세요." : "Continue working on the same decks across devices."}</span>
+	const verifyIdentity = ["account", "unauthorized"].includes(error);
+	const waiting = draft ? ko ? draft.gb + " GB 결제 대기" : draft.gb + " GB checkout pending"
+		: pending?.kind === "portal" ? ko ? "구독 관리 페이지를 열었습니다." : "Management page opened."
+		: ko ? "구독 확인 대기 중" : "Waiting for subscription confirmation";
+	const showingDraft = !!draft && !error && !current && !blocked && !!billing?.checkoutEnabled && !billing.manageEnabled;
+	const refreshing = job === "read" && !!info;
+	const checking = (job === "read" && !info) || (!!job && job !== "read");
+	const canSync = !!info && (hasDeck || !!current || info.usedBytes > 0 || info.canWrite);
+	const unavailable = !!info && !current && !selected && !blocked && !billing?.manageEnabled;
+
+	return <>
+		<section className="cloud cloud-plan" aria-busy={busy} aria-labelledby="plan-heading">
+			<div className="account-title">
+				<h4 id="plan-heading" ref={plan} tabIndex={-1}>{ko ? "요금제" : "Plan"}</h4>
+				{showingDraft && <div className="account-pending">
+					<span role="status">{waiting}</span>
+					<button className="link" disabled={busy} onClick={refresh}>
+						<svg aria-hidden="true" width="14" height="14" viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round">
+							<path d="M17 9a7 7 0 1 0-.8 4.5M17 4v5h-5" />
+						</svg>{ko ? "다시 확인" : "Check again"}
+					</button>
+				</div>}
+				{billing?.manageEnabled && <button className="ghost" disabled={busy || blocked} onClick={() => open(null)}>
+					{ko ? "구독 관리" : "Manage subscription"}</button>}
 			</div>
-			{current && info && <button className="ghost" onClick={onCloud}>{ko ? "동기화 설정" : "Sync settings"}</button>}
-		</div>
-		{info && current && <div className="cloud-usage">
-			<div>
-				<span>{space(info.usedBytes)} / {space(info.quotaBytes)}</span>
-				<span>{monthly(current.krw, ko)}</span>
-			</div>
-			<meter className="pl-meter" min={0} max={1} value={Math.min(info.usedBytes / info.quotaBytes, 1)} aria-valuetext={space(info.usedBytes) + " / " + space(info.quotaBytes)} aria-label={ko ? "저장 공간" : "Storage"} />
-			{paidThrough && Number.isFinite(paidThrough.getTime()) && <p className="note">
-				{ko ? "결제 확인된 이용 기한: " : "Paid access confirmed until "}
-				<time dateTime={paidThrough.toISOString()}>{paidThrough.toLocaleDateString(ko ? "ko-KR" : "en", { dateStyle: "medium" })}</time>
-			</p>}
-			{!info.canWrite && <p>{info.usedBytes > info.quotaBytes
-				? ko ? "이전 버전을 포함한 저장 용량을 초과했습니다. 사본은 내려받을 수 있습니다." : "Storage exceeded, including older versions. You can still download copies."
-				: ko ? "현재 읽기 전용입니다." : "Currently read only."}</p>}
-		</div>}
-		{<div className="cloud-caption">
-			{syncLimits(ko)}<br />
-			{syncScope(ko)}
-		</div>}
-		{!current && !info?.billing.manageEnabled && <>
-			<p className="note">{ko ? "이전 클라우드 버전도 저장 공간을 사용합니다." : "Previous cloud versions also use storage."}</p>
-			<div className="cloud-tiers" role="group" aria-label={ko ? "월간 저장 공간" : "Monthly storage"}>
-				{tiers.map((p) => <button key={p.id} disabled={!subscribe || !canChoose(p.id)} aria-pressed={!!info && selection === p.id}
-					onClick={() => setTier(p.id)}>
-					<b>{p.gb} GB</b><span>{canChoose(p.id) ? monthly(p.krw, ko) : ko ? "신규 구독 마감" : "Currently full"}</span>
-				</button>)}
-			</div>
-			{!pending && info && <div className="cloud-line">
-				{info.billing.checkoutEnabled && canChoose(selection) ? <>
-					<span className="note">{ko ? "브라우저에서 최종 금액을 확인한 뒤 결제합니다. 매월 자동 갱신됩니다." : "Review the final amount in your browser. Renews monthly."}</span>
-					<button className="ghost cloud-buy" disabled={!subscribe} onClick={() => open(selection)}>
-						{selected.gb} GB {ko ? "구독하기" : "· Subscribe"}</button>
-				</> : <span className="note">{messages[availableTiers?.length === 0 ? "billing_capacity" : "billing_disabled"][ko ? 0 : 1]}</span>}
+			{current && info ? <div className="cloud-usage">
+				<div><b>Decko Cloud · {current.gb} GB</b><span>{monthly(current.krw, ko)}</span></div>
+				<meter className="pl-meter" min={0} max={1} value={Math.min(info.usedBytes / info.quotaBytes, 1)}
+					aria-valuetext={space(info.usedBytes) + " / " + space(info.quotaBytes)} aria-label={ko ? "저장 공간" : "Storage"} />
+				<div className="note">
+					<span>{space(info.usedBytes)} / {space(info.quotaBytes)}</span>
+					{paidThrough && Number.isFinite(paidThrough.getTime()) && <span>
+						{ko ? "이용 기한 " : "Paid through "}
+						<time dateTime={paidThrough.toISOString()}>{date(paidThrough)}</time>
+					</span>}
+				</div>
+				{!info.canWrite && <p>{info.usedBytes > info.quotaBytes
+					? ko ? "이전 버전을 포함한 저장 용량을 초과했습니다. 사본은 내려받을 수 있습니다." : "Storage exceeded, including older versions. You can still download copies."
+					: ko ? "현재 읽기 전용입니다." : "Currently read only."}</p>}
+			</div> : <div className="account-local">
+				<b>Decko Cloud</b>
+				<span className="note">{ko ? "기기 간 동기화 · 이 기기의 덱은 구독 없이 무료로 편집할 수 있어요." : "Sync across devices. Local decks are always free to edit."}</span>
 			</div>}
-		</>}
-		{info?.billing.manageEnabled && !pending && <div className="cloud-line">
-			<span className="note">{ko ? "Paddle에서 결제 내역과 구독을 관리합니다." : "Manage payments and subscription in Paddle."}</span>
-			<button className="ghost" disabled={checking || opening} onClick={() => open(null)}>{ko ? "구독 관리" : "Manage subscription"}</button>
-		</div>}
-		<div className="cloud-message" role="status">
-			{error ? <span>{message}</span> : opening ? <span>{ko ? "브라우저 여는 중…" : "Opening browser…"}</span>
-				: pending ? <span>{pending.tier ? ko ? "구독 확인 대기 중" : "Waiting for subscription confirmation" : ko ? "구독 관리 페이지를 열었습니다." : "Management page opened."}</span>
-				: checking ? <span>{ko ? "구독 확인 중…" : "Checking subscription…"}</span> : null}
-			{error === "unauthorized" && isMain && <button className="ghost" onClick={onAccount}>{ko ? "계정 설정" : "Account settings"}</button>}
-			{(pending || error) && !["unauthorized", "unavailable"].includes(error) && <button className="ghost" disabled={checking || opening} onClick={() => refresh(pending)}>
-				{ko ? "다시 확인" : "Check again"}</button>}
-			{pending?.tier && !checking && <button className="link" onClick={() => { setPending(undefined); void refresh(pending); }}>{ko ? "결제창을 닫았어요" : "I closed checkout"}</button>}
-		</div>
-	</section>;
+			{!current && !billing?.manageEnabled && <>
+				<div className="cloud-tiers" role="group" aria-label={ko ? "월간 저장 공간" : "Monthly storage"}>
+					{tiers.map((p) => <button key={p.id}
+						disabled={busy || !canChoose(p.id)} aria-pressed={selected?.id === p.id} onClick={() => select(p.id)}>
+						<b>{p.gb} GB</b><span>{monthly(p.krw, ko)}</span>
+					</button>)}
+				</div>
+				{selected && <div className="account-action">
+					<span className="note">{showingDraft
+						? ko ? "같은 주문을 다시 엽니다. 결제 후 매월 자동 갱신됩니다." : "Resume the existing order. Renews monthly."
+						: ko ? "결제창에서 최종 금액을 확인하세요. 매월 자동 갱신됩니다." : "Review the total at checkout. Renews monthly."}</span>
+					{retry && <button className="link" disabled={busy} onClick={() => open(selected.id, true)}>
+						{ko ? "브라우저에서 열기" : "Open in browser"}
+						<svg aria-hidden="true" width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round">
+							<path d="M6 3H3v10h10v-3M9 3h4v4M13 3 7 9"/>
+						</svg></button>}
+					<button className="ghost cloud-buy" disabled={busy} onClick={() => open(selected.id)}>
+						{retry ? ko ? "결제 다시 열기" : "Resume checkout" : selected.gb + (ko ? " GB 구독하기" : " GB · Subscribe")}</button>
+				</div>}
+			</>}
+			{info && !current && info.usedBytes > 0 && <p className="note">
+				{space(info.usedBytes)} · {ko ? "읽기 전용입니다. 저장된 덱은 사본으로 열 수 있습니다." : "Read only. You can open a copy of your saved decks."}</p>}
+			{(error || (pending && !showingDraft) || checking || unavailable) && <div className="cloud-message" role="status" data-error={!!error || undefined}>
+				<span>{error ? message
+					: job === "checkout" ? ko ? "결제창 여는 중…" : "Opening checkout…"
+					: busy && !refreshing ? ko ? "구독 확인 중…" : "Checking subscription…"
+					: unavailable ? messages[available?.length === 0 ? "billing_capacity" : "billing_disabled"][ko ? 0 : 1] : waiting}</span>
+				{((pending && !showingDraft) || error || unavailable) && error !== "unavailable" && <button className="ghost" disabled={busy} onClick={verifyIdentity ? reload : refresh}>
+					{ko ? "다시 확인" : "Check again"}</button>}
+			</div>}
+		</section>
+		<section className="cloud account-sync" aria-labelledby="sync-heading">
+			<div className="account-title"><h4 id="sync-heading" tabIndex={-1} ref={sync}>{ko ? "클라우드 동기화" : "Cloud sync"}</h4></div>
+			{!info && hasDeck && session !== "loading" && <CloudSync embedded localOnly onAccount={reload} />}
+			{canSync && info ? <CloudSync key={info.scope + ":" + info.quotaBytes} embedded scope={info.scope} onUsage={onUsage} onAccount={reload} />
+				: <p className="note">{session === "signed-out" ? ko ? "로그인 후 원하는 요금제를 선택하세요. 동기화는 덱마다 직접 켤 수 있습니다." : "Sign in to choose your plan. You decide which decks to sync."
+					: ko ? "동기화를 켠 덱만 다른 기기에서 이어서 편집할 수 있습니다." : "Only decks you enable will sync across devices."}</p>}
+			<p className="sync-facts">
+				<span>{ko ? "동기화 한도: 파일당 16 MiB · 덱당 1 GB" : "Sync limits: 16 MiB per file · 1 GB per deck"}</span>
+				<span>{ko ? "계정 전체 저장량에 이전 버전도 포함됩니다." : "Previous versions count toward your account storage."}{" "}{syncScope(ko)}</span>
+			</p>
+		</section>
+	</>;
 }
