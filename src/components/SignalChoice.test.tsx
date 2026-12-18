@@ -13,7 +13,7 @@ const defaults = useSettings.getState().s;
 beforeEach(() => {
 	vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
 	useSettings.setState({ s: { ...defaults, lang: "en" } });
-	state = { available: true, enabled: true, noticed: false, revision: 0 };
+	state = { available: true, enabled: false, noticed: false, revision: 0 };
 	host = document.createElement("div");
 	root = createRoot(host);
 	vi.spyOn(productPreference, "read").mockImplementation(async () => state);
@@ -32,7 +32,17 @@ afterEach(() => {
 const show = (initial = false) => act(async () => root.render(<SignalChoice initial={initial} />));
 const toggle = () => host.querySelector<HTMLButtonElement>('[role="switch"]')!;
 
-it("waits for the visible notice, gives immediate turn off, then one switch", async () => {
+it("requires an explicit choice to share without an account", async () => {
+	await show(true);
+	const buttons = host.querySelectorAll("button");
+	expect(Array.from(buttons, b => b.textContent)).toEqual(["Don’t share", "Share statistics"]);
+	expect(productPreference.set).not.toHaveBeenCalled();
+	await act(async () => buttons[1]!.click());
+	expect(productPreference.set).toHaveBeenCalledExactlyOnceWith(true, 0);
+	expect(host.textContent).toBe("");
+});
+
+it("respects a refusal and allows a later opt-in from settings", async () => {
 	await show(true);
 	expect(host.textContent).toContain("without signing in");
 	expect(productPreference.set).not.toHaveBeenCalled();

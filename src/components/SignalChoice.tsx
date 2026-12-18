@@ -44,8 +44,8 @@ export function SignalChoice({ initial = false }: { initial?: boolean }) {
 		</div>
 		<div className="ppt-usage-actions">
 			{initial ? <>
-				<button className="ghost" disabled={busy} onClick={() => void change(false)}>{t("signalsOff")}</button>
-				<button className="ghost" disabled={busy} onClick={() => void change(true)}>{t("signalsClose")}</button>
+				<button className="ghost" disabled={busy} onClick={() => void change(false)}>{t("pptUsageOff")}</button>
+				<button className="ghost" disabled={busy} onClick={() => void change(true)}>{t("pptUsageOn")}</button>
 			</> : <button type="button" role="switch" aria-label={t("pptUsageTitle")} aria-checked={on}
 				className="ppt-signal-switch" disabled={busy || !privacyAllows()} onClick={() => void change(!on)}>
 				<span aria-hidden="true" />

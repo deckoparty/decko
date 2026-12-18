@@ -122,7 +122,7 @@ fn today() -> Result<u64> {
 // An old opt-in, however, must never silently opt in to a different scope.
 fn previous(root: &Path) -> Option<bool> {
 	match fs::read(root.join(CHOICE)) {
-		Ok(v) => return Some(v == b"noticed-v1\n"),
+		Ok(v) => return Some(v == b"share-v1\n"),
 		Err(e) if e.kind() == std::io::ErrorKind::NotFound => (),
 		_ => return Some(false),
 	}
@@ -145,7 +145,7 @@ impl Local {
 		Status {
 			available: true,
 			noticed: self.seen.is_some(),
-			enabled: self.seen != Some(false),
+			enabled: self.seen == Some(true),
 			revision: self.rev,
 		}
 	}
@@ -158,7 +158,7 @@ impl Local {
 		self.seen = Some(false);
 		self.day = None;
 		fs::create_dir_all(root).map_err(|_| "local")?;
-		fs::write(root.join(CHOICE), if on { "noticed-v1\n" } else { "off\n" }).map_err(|_| "local")?;
+		fs::write(root.join(CHOICE), if on { "share-v1\n" } else { "off\n" }).map_err(|_| "local")?;
 		if !on {
 			match fs::remove_file(root.join(SEED)) {
 				Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err("local"),
@@ -302,9 +302,8 @@ pub async fn ppt_signal_event(
 	}
 	let root = directory(&window)?;
 	let version = window.app_handle().package_info().version.to_string();
-	let Some(guest) = party.signal_guest() else {
-		return Ok(());
-	};
+	// An unresolved account must not suppress installation counts or imply guest use.
+	let guest = party.signal_guest() == Some(true);
 	let (packets, mut stop) = {
 		let mut local = signals.inner.lock().map_err(|_| "local")?;
 		(
@@ -347,7 +346,7 @@ mod tests {
 			local.status(),
 			Status {
 				available: true,
-				enabled: true,
+				enabled: false,
 				noticed: false,
 				revision: 0
 			}
@@ -369,6 +368,27 @@ mod tests {
 		assert!(send(&mut Local::default(), 43, true).is_empty());
 		fs::remove_dir_all(root).unwrap();
 	}
+	#[test]
+	fn old_notice_is_not_consent_and_signing_out_only_adds_guest() {
+		let root = std::env::temp_dir().join(uuid::Uuid::new_v4().simple().to_string());
+		fs::create_dir_all(&root).unwrap();
+		fs::write(root.join(CHOICE), "noticed-v1\n").unwrap();
+		let mut local = Local::default();
+		let send = |s: &mut Local, guest| s.packets(&root, 11, Event::Edit, guest, "1.0.1").unwrap();
+		assert!(send(&mut local, true).is_empty());
+		assert!(!root.join(SEED).exists());
+		local.change(&root, true, 0).unwrap();
+		let rows = send(&mut local, false);
+		assert_eq!(rows[0].metric, ACTIVE);
+		assert!(rows.iter().all(|row| row.metric != GUEST));
+		let mut restarted = Local::default();
+		let signed_out = send(&mut restarted, true);
+		assert_eq!(signed_out.len(), 1);
+		assert_eq!(signed_out[0].metric, GUEST);
+		assert!(send(&mut restarted, false).is_empty());
+		fs::remove_dir_all(root).unwrap();
+	}
+
 	#[test]
 	fn reject_unknown_code_and_keep_previous_account_refusal_when_offline() {
 		let root = std::env::temp_dir().join(uuid::Uuid::new_v4().simple().to_string());
