@@ -95,9 +95,7 @@ struct Packet {
 }
 
 fn available() -> bool {
-	cloud::configured()
-		&& option_env!("DECKO_PPT_USAGE_V1") != Some("1")
-		&& option_env!("DECKO_PPT_SIGNALS_V1") == Some("reviewed-direct-v1")
+	option_env!("DECKO_PPT_USAGE_V1") != Some("1")
 		&& cfg!(any(
 			target_os = "windows",
 			target_os = "linux",
@@ -119,7 +117,7 @@ fn today() -> Result<u64> {
 		/ 86400)
 }
 // A previous refusal on this device must also protect logged-out use.
-// An old opt-in, however, must never silently opt in to a different scope.
+// Missing preferences use the installation default; malformed data fails closed.
 fn previous(root: &Path) -> Option<bool> {
 	match fs::read(root.join(CHOICE)) {
 		Ok(v) => return Some(v == b"share-v1\n"),
@@ -145,7 +143,7 @@ impl Local {
 		Status {
 			available: true,
 			noticed: self.seen.is_some(),
-			enabled: self.seen == Some(true),
+			enabled: self.seen.unwrap_or(true),
 			revision: self.rev,
 		}
 	}
@@ -177,7 +175,7 @@ impl Local {
 		build: &str,
 	) -> Result<Vec<Packet>> {
 		self.load(root);
-		if self.seen != Some(true) {
+		if !self.status().enabled {
 			return Ok(vec![]);
 		}
 		let local = self.day.get_or_insert_with(|| {
@@ -233,6 +231,7 @@ impl Local {
 			});
 		}
 		if !out.is_empty() {
+			fs::create_dir_all(root).map_err(|_| "local")?;
 			// Mark attempts before transport. No queue, retry or event history.
 			fs::write(root.join(SEED), serde_json::to_vec(local).map_err(|_| "local")?)
 				.map_err(|_| "local")?;
@@ -294,6 +293,8 @@ pub async fn ppt_signal_event(
 	privacy_allows: bool,
 ) -> Result<()> {
 	if !available()
+		|| !cloud::configured()
+		|| option_env!("DECKO_PPT_SIGNALS_V1") != Some("reviewed-direct-default-on-v1")
 		|| !privacy_allows
 		|| !window.is_focused().unwrap_or(false)
 		|| !window.is_visible().unwrap_or(false)
@@ -341,18 +342,18 @@ mod tests {
 		let root = std::env::temp_dir().join(uuid::Uuid::new_v4().simple().to_string());
 		let mut local = Local::default();
 		let send = |s: &mut Local, n, g| s.packets(&root, n, Event::Create, g, "1.0.1").unwrap();
-		assert!(send(&mut local, 11, true).is_empty());
+		let rows = send(&mut local, 11, true);
+		assert_eq!(rows[1].metric, GUEST);
 		assert_eq!(
 			local.status(),
 			Status {
 				available: true,
-				enabled: false,
+				enabled: true,
 				noticed: false,
 				revision: 0
 			}
 		);
-		local.change(&root, true, 0).unwrap();
-		let rows = send(&mut local, 11, true);
+		assert!(!root.join(CHOICE).exists());
 		assert_eq!(rows.len(), 5);
 		assert_ne!(rows[0].token, rows[1].token);
 		assert!(send(&mut local, 11, false).is_empty());
@@ -398,6 +399,10 @@ mod tests {
 		assert_eq!(previous(&root), None);
 		fs::write(prior.join("second"), "off\n").unwrap();
 		assert_eq!(previous(&root), Some(false));
+		let mut local = Local::default();
+		assert!(local.packets(&root, 11, Event::Edit, true, "1.0.1").unwrap().is_empty());
+		assert!(local.change(&root, true, 0).unwrap().enabled);
+		assert!(!local.packets(&root, 11, Event::Edit, true, "1.0.1").unwrap().is_empty());
 		assert!(serde_json::from_str::<Event>("\"unrecognized\"").is_err());
 		assert!(serde_json::from_str::<Event>("{\"name\":\"edit\"}").is_err());
 		fs::remove_dir_all(root).unwrap();

@@ -35,7 +35,7 @@ permissions:
 env:
   DECKO_PPT_USAGE_V1: "0"
   # Direct releases only. The server must independently approve each build.
-  DECKO_PPT_SIGNALS_V1: ${{ (github.ref_type == 'tag' || github.event_name == 'workflow_dispatch') && vars.DECKO_PPT_SIGNALS_V1 == 'reviewed-direct-v1' && 'reviewed-direct-v1' || '' }}
+  DECKO_PPT_SIGNALS_V1: ${{ (github.ref_type == 'tag' || github.event_name == 'workflow_dispatch') && vars.DECKO_PPT_SIGNALS_V1 == 'reviewed-direct-default-on-v1' && 'reviewed-direct-default-on-v1' || '' }}
 
 jobs:
   cloud-sync-check:

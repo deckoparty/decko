@@ -7,8 +7,8 @@ a distinct path from signed-in daily usage. A build never runs both collectors.
 
 - A foreground action in a trusted, focused desktop window starts a day's
   activity. No home view, account check, polling, remote collaborator, hidden
-  window or background sync. Only an explicit “Share statistics” enables sending. A previous notice
-  dismissal is not consent. When account state is unresolved the installation
+  window or background sync. New installations default to sharing. The first notice offers
+  “Don’t share” and “Keep sharing”. A saved refusal or old dismissal stays off. When account state is unresolved the installation
   still counts toward the total, but not the signed-out subset.
 - The local on/off preference also covers signed-out use. A previous explicit
   refusal carries over; a prior opt-in cannot dismiss this new notice. DNT/GPC
@@ -42,7 +42,7 @@ a distinct path from signed-in daily usage. A build never runs both collectors.
 ## Deployment prerequisites (not configured by this change)
 
 1. Review disclosure, retention, lawful basis, age and region by distribution.
-   Keep sharing off until opt-in. Do not enable collection in store builds,
+   Only approve default-on where permitted. Keep ingestion off otherwise. Do not enable collection in store builds,
    for unidentified audiences or before approval. The client gate is build-wide,
    not a mechanism for geofencing. Verify transport logging and erasure first.
 2. Use a dedicated PPT_SIGNALS_DB, not an existing account, usage, sync or
@@ -56,10 +56,11 @@ a distinct path from signed-in daily usage. A build never runs both collectors.
    the signed decko-ppt-signals office importer. Never publish this service or
    a raw database export. Office checks role, suppression and audit separately.
 4. Only for reviewed direct desktop distributions build both Rust and Vite with
-   DECKO_PPT_SIGNALS_V1=reviewed-direct-v1, DECKO_PPT_USAGE_V1 disabled and
+   DECKO_PPT_SIGNALS_V1=reviewed-direct-default-on-v1, DECKO_PPT_USAGE_V1 disabled and
    DECKO_CLOUD_SYNC_URL=https://sync.decko.party. The release workflow takes
    these values from repository variables for tags and manual releases only.
-   Leave the signals variable unset until approval. Test signed-out, prior refusal,
+   Leave the signals variable unset until default-on approval. Without this gate,
+   desktop settings store the preference locally but no signals are sent. Test signed-out, prior refusal,
    opt-out during flight, privacy signals and midnight rollover before rollout.
    Disable worker ingestion first to pause, then retire clients without removing
    scheduled cleanup. Never deploy, rotate keys or provision paid resources as a

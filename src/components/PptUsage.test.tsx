@@ -6,6 +6,9 @@ import {api} from "../lib/api";
 import {useSettings} from "../lib/settings";
 import {PptUsage,usePptUsage,notifyPptUsageAccountChanged} from "./PptUsage";
 
+vi.mock("../lib/transport", async importOriginal => ({ ...await importOriginal<typeof import("../lib/transport")>(), remote: false }));
+vi.mock("../lib/productSignals", () => ({ accountUsageBuild: true }));
+
 let choice:boolean|null;
 let session:string;
 let host: HTMLDivElement;

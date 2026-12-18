@@ -1,5 +1,7 @@
 import { call, remote } from "./transport";
 
+declare const __DECKO_ACCOUNT_USAGE__: boolean;
+export const accountUsageBuild = __DECKO_ACCOUNT_USAGE__ && !remote;
 declare const __DECKO_PRODUCT_SIGNALS__: boolean;
 export const signalsBuild = typeof __DECKO_PRODUCT_SIGNALS__ !== "undefined" && __DECKO_PRODUCT_SIGNALS__ && !remote;
 type Signal = "edit" | "add" | "create" | "present" | "pptx_start" | "pptx_complete" | "pptx_failed" |
