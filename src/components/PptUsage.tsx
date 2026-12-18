@@ -1,3 +1,5 @@
+import { SignalChoice } from "./SignalChoice";
+import { signalsBuild } from "../lib/productSignals";
 import { useEffect, useRef, useState } from "react";
 import { api, type PptUsageStatus } from "../lib/api";
 import { useT } from "../lib/i18n";
@@ -9,7 +11,7 @@ export function notifyPptUsageAccountChanged() {
 }
 export function usePptUsage(active: boolean) {
 	useEffect(() => {
-		if (!active) return;
+		if (!active || signalsBuild) return;
 		const seen = () => {
 			if (document.visibilityState === "visible" && document.hasFocus()) {
 				void api.pptUsagePing().catch(() => {});
@@ -29,7 +31,10 @@ export function usePptUsage(active: boolean) {
 
 /** A non-blocking one-time choice and the same two choices in Settings.
  * Native storage is the source of truth; no browser preference or queue. */
-export function PptUsage({ initial = false }: { initial?: boolean }) {
+export function PptUsage(props: { initial?: boolean }) {
+	return signalsBuild ? <SignalChoice {...props} /> : <AccountUsage {...props} />;
+}
+function AccountUsage({ initial = false }: { initial?: boolean }) {
 	const t = useT();
 	const [status, setStatus] = useState<PptUsageStatus>();
 	const [pending, setPending] = useState(false);

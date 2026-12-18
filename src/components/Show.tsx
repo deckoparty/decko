@@ -1,3 +1,4 @@
+import { feature } from "../lib/productSignals";
 // 무대 아래 상태 띠 · 발표자 메모 · 슬라이드 쇼 — PowerPoint 아래쪽 상태 표시줄과 「슬라이드 쇼」 자리 (2026.11.27)
 //
 // 목차
@@ -209,6 +210,7 @@ export function startShow(from?: number, presenter = useView.getState().usePrese
 	useView.setState({ custom, rehearse: !!opts.rehearse });
 	// 예행 연습은 보통 쇼로 연다 (PowerPoint 와 같다 — 녹화 띠가 왼쪽 위에 선다)
 	useView.getState().setShow(true, false, presenter && !opts.rehearse);
+	feature("present");
 	// 슬라이드 창에 포커스가 남으면 쇼의 키가 무대 슬라이드로 가 고른 것이 옮겨진다 — 앱으로 가져온다
 	(document.activeElement as HTMLElement | null)?.blur?.();
 	window.focus();

@@ -32,6 +32,17 @@ fn local_account(account: &str) -> String {
 }
 
 impl Party {
+	// No account lookup or token decryption for product counts. Never call an
+	// unverified, possibly persisted session a guest.
+	pub(crate) fn signal_guest(&self) -> Option<bool> {
+		let session = self.operation.try_lock().ok()?;
+		if session.is_some() { return Some(false); }
+		if let Some(path) = path() {
+			if path.try_exists().ok()? { return None; }
+		}
+		Some(true)
+	}
+
 	pub(crate) fn billing_epoch(&self) -> tokio::sync::watch::Receiver<()> {
 		self.revoked.subscribe()
 	}

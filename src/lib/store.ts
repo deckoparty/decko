@@ -20,6 +20,7 @@
 //   판 비교              startCompare · closeCompare · restoreSlide — 고른 판과 지금을 쪽마다 견주고 한 쪽만 되돌린다 (versions.ts)
 //   판 멘션              mentionVersion · send 의 @v<n> — 그 판 파일을 펼쳐 Claude 가 참고로 읽는다 (versions.ts versionContext)
 //   내보낸 PPTX 확인     verifyPptx — 내보내기 · 릴리즈 뒤 PowerPoint 가 그린 모양을 웹과 견주어 다를 때만 알린다 (check.ts) · fixDiff
+import { feature, exportDuration } from "./productSignals";
 import { listen } from "@tauri-apps/api/event";
 import { create } from "zustand";
 import { api, type Commit, type Hold, join, type Landed, type Sian, type Where } from "./api";
@@ -1786,6 +1787,7 @@ export const useDeck = create<S>()((set, get) => ({
 		const s = [...deck.slides];
 		s.splice(at, 0, { id, file: `slides/${id}.html`, layout: lay, ...(own ? { size: { ...own } } : {}) });
 		await get().saveDeck({ ...deck, slides: s });
+		feature("add");
 		get().setCurrent(at);
 	}),
 	addZoomSummary: (starts) => deckStep(get, async () => {
@@ -2466,6 +2468,8 @@ export const useDeck = create<S>()((set, get) => ({
 	exportTo: async (path, exact = false, src) => {
 		const { deck, id } = src ?? get();
 		if (!deck) return false;
+		let started = performance.now();
+		feature("pptx_start");
 		set({ busy: busyOf(src) });
 		try {
 			const { buildPptx } = await import("./exportPptx");
@@ -2479,7 +2483,12 @@ export const useDeck = create<S>()((set, get) => ({
 					await writeOut(path, b.data);
 				} catch (e) {
 					if (!/os error 3[23]\b/.test(String(e))) throw e;
-					get().notify(tNow("pptxLocked").replace("{name}", name), "err", { action: { label: tNow("writeAgain"), run: () => void write().catch((e) => get().notify(String(e), "err")) } });
+					feature("pptx_held");
+					get().notify(tNow("pptxLocked").replace("{name}", name), "err", { action: { label: tNow("writeAgain"), run: () => {
+						started = performance.now();
+						feature("pptx_retry");
+						void write().catch((e) => { feature("pptx_failed"); get().notify(String(e), "err"); });
+					} } });
 					return false;
 				}
 				// 깔리지 않은 글꼴은 PowerPoint 에서 다른 글꼴로 보인다 — 알린다
@@ -2488,10 +2497,13 @@ export const useDeck = create<S>()((set, get) => ({
 				// 「모양 그대로」는 쪽 그림이라 견줄 것이 없다. 공유 덱 창은 이 PC 의 PowerPoint 를 부르지 못한다.
 				// 처음 화면에서 낸 덱은 견주지 않는다 — 「차이 고치기」는 이 창에 열린 덱의 Claude 에 맡기는 일이다
 				if (!exact && !remote && !src) verifyPptx(get, deck, b, reveal);
+				feature("pptx_complete");
+				exportDuration(started);
 				return true;
 			};
 			return await write();
 		} catch (e) {
+			feature("pptx_failed");
 			get().notify(String(e), "err");
 			return false;
 		} finally {
@@ -2502,6 +2514,8 @@ export const useDeck = create<S>()((set, get) => ({
 	exportPdf: async (path, src) => {
 		const { deck, id, dir } = src ?? get();
 		if (!deck) return false;
+		const started = performance.now();
+		feature("pdf_start");
 		const busy = (i: number, n: number) => set({ busy: busyOf(src, i, n) });
 		set({ busy: busyOf(src) });
 		try {
@@ -2518,14 +2532,18 @@ export const useDeck = create<S>()((set, get) => ({
 				await api.pptPdf(join(dir, ".decko", "run", "pdf.pptx"), path);
 			} catch (e) {
 				if (!remote) console.warn("pdf: PowerPoint", e);
+				feature("pdf_fallback");
 				pictures = true;
 				const { slidesPdf } = await import("./pdf");
 				await writeOut(path, await slidesPdf(deck, id, busy), "application/pdf");
 			}
 			const name = path.split(/[\\/]/).pop()!;
 			if (!src?.quiet) get().notify([name, pictures && !remote ? tNow("pdfAsImages") : "", still].filter(Boolean).join(" · "), "ok", { action: revealOf(path), sticky: false });
+			feature("pdf_complete");
+			exportDuration(started);
 			return true;
 		} catch (e) {
+			feature("pdf_failed");
 			get().notify(String(e), "err");
 			return false;
 		} finally {

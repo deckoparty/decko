@@ -1,3 +1,4 @@
+import { feature } from "../lib/productSignals";
 // 작업 화면 — 왼쪽 쪽 목록 · 가운데 무대(슬라이드 + 도구 띠) · 오른쪽 대화. 판 목록은 제목 줄(TitleBar)에 있다.
 //
 // 목차
@@ -673,7 +674,8 @@ export default function Workspace() {
 	const glide = useGlide(String(folded));
 	const show = useView((s) => s.show);
 	return (
-		<main className={"work" + (tone !== "color" ? ` tone-${tone}` : "") + (glide ? " glide" : "")} style={{ gridTemplateColumns: `${railW}px minmax(0, 1fr) ${sideW}px`, "--talk-w": `${talkW}px` } as React.CSSProperties}>
+		<main onPointerDownCapture={(e) => { if (e.isTrusted) feature("edit"); }}
+			onKeyDownCapture={(e) => { if (e.isTrusted && !e.repeat) feature("edit"); }} className={"work" + (tone !== "color" ? ` tone-${tone}` : "") + (glide ? " glide" : "")} style={{ gridTemplateColumns: `${railW}px minmax(0, 1fr) ${sideW}px`, "--talk-w": `${talkW}px` } as React.CSSProperties}>
 			{show && <SlideShow />}
 			{/* 쇼를 마친 뒤 잉크를 남길지 — 쇼가 닫혀도 떠 있어야 해서 쇼 밖에 둔다 */}
 			<InkKeep />
