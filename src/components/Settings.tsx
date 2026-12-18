@@ -109,7 +109,6 @@ function General() {
 	const home = useDeck((x) => !x.deck) && isMain && !remote;
 	return (
 		<>
-			{!remote && <PptUsage />}
 			<Row k={t("language")}><Seg value={s.lang} options={[{ v: "ko", label: "한국어" }, { v: "en", label: "English" }]} onChange={(lang) => set((x) => ({ ...x, lang }))} /></Row>
 			<Row k={t("theme")}><Seg value={s.theme} options={[{ v: "system", label: t("themeSystem") }, { v: "dark", label: t("themeDark") }, { v: "light", label: t("themeLight") }]} onChange={(theme) => set((x) => ({ ...x, theme }))} /></Row>
 			<Row k={t("libraryDir")}>
@@ -129,6 +128,7 @@ function General() {
 					<button className="ghost" onClick={() => set((x) => ({ ...x, onboarded: false, toured: false }))}>{t("onboardAgain")}</button>
 				</Row>
 			)}
+			{!remote && <PptUsage />}
 		</>
 	);
 }
