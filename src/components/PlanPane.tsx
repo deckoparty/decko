@@ -83,12 +83,59 @@ export function AccountPane({ cloudReady, anchor }: { cloudReady: boolean; ancho
 	</div>;
 }
 
+function CodeEntry({ ko, busy, redeem }: { ko: boolean; busy: boolean; redeem: (code: string) => void }) {
+	const [open, setOpen] = useState(false);
+	const [invalid, setInvalid] = useState(false);
+	const toggle = useRef<HTMLButtonElement>(null);
+	const field = useRef<HTMLInputElement>(null);
+	const close = () => {
+		setOpen(false);
+		setInvalid(false);
+		toggle.current?.focus();
+	};
+	return <div className="account-code">
+		<button ref={toggle} className="link" type="button" disabled={busy} aria-expanded={open}
+			onClick={() => open ? close() : setOpen(true)}>
+			{ko ? "코드 등록" : "Redeem code"}
+			<svg aria-hidden="true" width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor"
+				strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round"><path d="m4 6 4 4 4-4" /></svg>
+		</button>
+		{open && <form autoComplete="off" onKeyDown={(event) => {
+			if (event.key === "Escape" && !event.nativeEvent.isComposing) {
+				event.preventDefault();
+				event.stopPropagation();
+				close();
+			}
+		}} onSubmit={(event) => {
+			event.preventDefault();
+			if (busy || !field.current) return;
+			const code = field.current.value.trim().toUpperCase();
+			if (!/^DP-G-[A-F0-9]{48}$/.test(code)) {
+				setInvalid(true);
+				field.current.focus();
+				return;
+			}
+			setInvalid(false);
+			field.current.value = "";
+			redeem(code);
+		}}>
+			<input ref={field} className="field" type="password" autoFocus autoComplete="off" spellCheck={false}
+				aria-label={ko ? "초대 코드" : "Invitation code"} placeholder={ko ? "초대 코드 입력" : "Enter invitation code"}
+				maxLength={53} disabled={busy} aria-invalid={invalid} aria-describedby={invalid ? "account-code-error" : undefined}
+				onInput={() => setInvalid(false)} />
+			<button className="ghost" disabled={busy} type="submit">{ko ? "등록" : "Redeem"}</button>
+			{invalid && <span className="note" id="account-code-error" role="alert">
+				{ko ? "초대 코드를 다시 확인해 주세요." : "Check your invitation code."}
+			</span>}
+		</form>}
+	</div>;
+}
+
 function AccountPlans({ session, ko, anchor, reload, setLocked }: {
 	session: Session; ko: boolean; anchor: Anchor; reload: () => void; setLocked: (value: boolean) => void;
 }) {
 	const { info, pending, quote, job, error, choice, closePhase, select, open, discardOldDraft, preview, confirm, redeem, cancel, refresh, onUsage } =
 		useCloudBilling(session === "signed-in");
-	const [invalidCode, setInvalidCode] = useState(false);
 	const hasDeck = useDeck((s) => !!s.dir);
 	const plan = useRef<HTMLHeadingElement>(null);
 	const sync = useRef<HTMLHeadingElement>(null);
@@ -211,32 +258,6 @@ function AccountPlans({ session, ko, anchor, reload, setLocked }: {
 				</div>
 				{!current && <span>{space(info!.usedBytes)} / {space(info!.quotaBytes)}</span>}
 			</div>}
-			{isMain && info?.voucher?.redeemAvailable && !pending && !quote && <form className="account-voucher"
-				autoComplete="off" noValidate onSubmit={(event) => {
-					event.preventDefault();
-					if (busy) return;
-					const field = event.currentTarget.elements.namedItem("voucher") as HTMLInputElement;
-					const code = field.value.trim().toUpperCase();
-					if (!/^DP-G-[A-F0-9]{48}$/.test(code)) {
-						setInvalidCode(true);
-						field.focus();
-						return;
-					}
-					setInvalidCode(false);
-					field.value = "";
-					redeem(code);
-				}}>
-				<label htmlFor="account-voucher-input">{ko ? "클라우드 이용권 코드" : "Cloud access code"}</label>
-				<div>
-					<input id="account-voucher-input" name="voucher" type="password" maxLength={53}
-						placeholder="DP-G-…" autoComplete="off" spellCheck={false} disabled={busy}
-						aria-invalid={invalidCode} aria-describedby="account-voucher-help" onInput={() => setInvalidCode(false)} />
-					<button className="ghost" disabled={busy} type="submit">{ko ? "등록" : "Redeem"}</button>
-				</div>
-				<span className="note" id="account-voucher-help">{invalidCode
-					? (ko ? "받은 클라우드 이용권 코드를 확인해 주세요." : "Check the cloud access code you received.")
-					: (ko ? "현재 계정에 적용돼요. 결제하지 않습니다." : "Applies to this account without a payment.")}</span>
-			</form>}
 			{(!current && !grantTier && !billing?.manageEnabled || !!current && !scheduled && !!billing?.upgradeTiers?.length) && !upgrading && <>
 				<div className="cloud-tiers" role="group" aria-label={ko ? "월간 저장 공간" : "Monthly storage"}>
 					{tiers.filter((p) => !current || p.gb > current.gb).map((p) => <button key={p.id}
@@ -278,6 +299,8 @@ function AccountPlans({ session, ko, anchor, reload, setLocked }: {
 						{retry ? ko ? "결제 다시 열기" : "Resume checkout" : selected.gb + (ko ? " GB 구독하기" : " GB · Subscribe")}</button>
 				</div>}
 			</>}
+			{isMain && info?.voucher?.redeemAvailable && !pending && !quote &&
+				<CodeEntry key={info.scope} ko={ko} busy={busy} redeem={redeem} />}
 			{info && !current && !info.canWrite && info.usedBytes > 0 && <p className="note">
 				{space(info.usedBytes)} · {ko ? "읽기 전용입니다. 저장된 덱은 사본으로 열 수 있습니다." : "Read only. You can open a copy of your saved decks."}</p>}
 			{(error || (pending && !showingDraft) || checking || unavailable || closing || verifyingClose || closeFailed || upgrading || billing?.upgradeBlocked) &&

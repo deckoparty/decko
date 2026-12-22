@@ -110,6 +110,35 @@ describe("offline Plans menu", () => {
 });
 
 describe("Decko Cloud monthly subscriptions", () => {
+	it("keeps the code field hidden until requested and clears it on dismissal", async () => {
+		vi.mocked(api.cloudPlan).mockResolvedValue({ ...free, voucher: { redeemAvailable: true } });
+		const redeem = vi.spyOn(api, "cloudRedeemVoucher").mockResolvedValue(undefined);
+		await render();
+		const input = () => host.querySelector<HTMLInputElement>(".account-code input")!;
+		expect(input()).toBeNull();
+		expect(button("코드 등록").getAttribute("aria-expanded")).toBe("false");
+		await click("코드 등록");
+		expect(document.activeElement).toBe(input());
+		input().value = "partial";
+		await click("등록");
+		expect(input().getAttribute("aria-invalid")).toBe("true");
+		expect(redeem).not.toHaveBeenCalled();
+		await act(async () => { input().dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })); });
+		expect(input()).toBeNull();
+		expect(document.activeElement).toBe(button("코드 등록"));
+		await click("코드 등록");
+		expect(input().value).toBe("");
+		expect(input().getAttribute("aria-invalid")).toBe("false");
+		const code = "DP-G-" + "A".repeat(48);
+		input().value = code.toLowerCase();
+		vi.mocked(api.cloudPlan).mockResolvedValue({ ...free, canWrite: true, quotaBytes: 10e9,
+			voucher: { redeemAvailable: false, grant: { tier: "10gb", until } } });
+		await click("등록");
+		expect(redeem).toHaveBeenCalledExactlyOnceWith(free.scope, code);
+		expect(api.cloudBilling).not.toHaveBeenCalled();
+		expect(button("코드 등록")).toBeUndefined();
+		expect(host.textContent).toContain("이용권 · 10 GB");
+	});
 	it("shows the three monthly choices, ignoring any former local Pro flag", async () => {
 		await render();
 		for (const text of ["이 기기의 덱", "무료", "10 GB월 2,900원", "50 GB월 5,900원", "100 GB월 9,900원", "a12345"])
