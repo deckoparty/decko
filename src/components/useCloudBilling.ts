@@ -2,7 +2,7 @@ import { getCurrentWebviewWindow } from "@tauri-apps/api/webviewWindow";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { api, type CloudLibrary, type CloudPlan, type CloudTier, type UpgradeQuote } from "../lib/api";
 
-type Job = "read" | "checkout" | "portal" | "cancel" | "preview" | "upgrade";
+type Job = "read" | "checkout" | "portal" | "cancel" | "preview" | "upgrade" | "voucher";
 type ClosePhase = "checking" | "discarded" | "pending" | "failed" | "done";
 type NativeClose = { cancel?: Exclude<ClosePhase, "done"> };
 type Pending = { kind: "checkout" | "portal" | "verify" | "upgrade"; tier?: CloudTier; native?: boolean };
@@ -74,7 +74,7 @@ export function useCloudBilling(enabled: boolean) {
 		try {
 			if (action) await action();
 			if (id !== generation.current) return;
-			if (kind === "read" || kind === "checkout" || kind === "cancel" || kind === "upgrade" || reread.current) {
+			if (kind === "read" || kind === "checkout" || kind === "cancel" || kind === "upgrade" || kind === "voucher" || reread.current) {
 				reread.current = false;
 				await read(id);
 			}
@@ -249,6 +249,10 @@ export function useCloudBilling(enabled: boolean) {
 		setInfo((prev) => prev && prev.scope === lib.scope && prev.quotaBytes === lib.quotaBytes
 			? { ...prev, usedBytes: lib.usedBytes, canWrite: lib.canWrite } : prev);
 	}, []);
+	const redeem = (code: string) => {
+		if (!info?.voucher?.redeemAvailable || pending || quote || working.current) return;
+		void run("voucher", () => api.cloudRedeemVoucher(info.scope, code));
+	};
 
-	return { info, pending, quote, job, error, choice, closePhase, select, open, discardOldDraft, preview, confirm, cancel: () => setQuote(undefined), refresh, onUsage };
+	return { info, pending, quote, job, error, choice, closePhase, select, open, discardOldDraft, preview, confirm, redeem, cancel: () => setQuote(undefined), refresh, onUsage };
 }

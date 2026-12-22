@@ -1,5 +1,5 @@
 // 두 Worker와 D1, R2, SQLite를 함께 실행한다. 외부 로그인·결제 서비스만 대역이다.
-import { createHash } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { readFile, readdir } from "node:fs/promises";
 import { resolve } from "node:path";
 import { test } from "node:test";
@@ -9,11 +9,12 @@ import { Miniflare, Response, convertV4MiniflareOptions } from "miniflare";
 import { agePending, entitlementWorker, harness, id, testLedger } from "./local.mjs";
 import { eventually, paddle } from "./provider.mjs";
 
-async function integrated(t) {
+async function integrated(t, staged = false) {
 	const folder = resolve(process.env.SYNC_PATH || "../cloud-sync");
 	const remote = paddle();
 	remote.config.PPT_PROMISED_BYTES_LIMIT = "100000000000";
 	const config = remote.config;
+	if (staged) Object.assign(config, { PPT_SUBSCRIPTION_OFFICE: "staged-v1", PPT_SUBSCRIPTION_CURSOR_SECRET: id(), PPT_INVITE_CODE_SECRET: id() });
 	const service = await entitlementWorker(config, { agingFixture: true });
 	service.outboundService = remote.outbound;
 	const { outputFiles } = await build({
@@ -22,10 +23,13 @@ async function integrated(t) {
 	});
 	const first = id(), second = id();
 	const sessions = new Map([[first, "Bearer ppt.aa." + id()], [second, "Bearer ppt.bb." + id()]]);
-	const options = changes => convertV4MiniflareOptions({
+	const options = (changes, syncChanges) => convertV4MiniflareOptions({
 		host: "127.0.0.1", cf: false, workers: [{
 			name: "sync", compatibilityDate: "2026-12-07", modules: true, script: outputFiles[0].text,
-			d1Databases: ["DB"], r2Buckets: ["BLOBS"], bindings: { SYNC_ENABLED: "true", BILLING_ENABLED: "true", PPT_BILLING_ENV: "sandbox" },
+			d1Databases: ["DB"], r2Buckets: ["BLOBS"], bindings: {
+				SYNC_ENABLED: "true", BILLING_ENABLED: "true", PPT_BILLING_ENV: "sandbox",
+				...(staged && { PPT_SUBSCRIPTION_OFFICE: "staged-v1" }), ...syncChanges,
+			},
 			outboundService: () => { throw Error("외부 통신 금지"); },
 			serviceBindings: {
 				IDENTITY: async req => {
@@ -35,6 +39,7 @@ async function integrated(t) {
 						? Response.json({ account }) : new Response(null, { status: 401 });
 				},
 				ENTITLEMENTS: harness.serviceBindings.READER, BILLING: harness.serviceBindings.BILLING,
+				...(staged && { PPT_VOUCHER_REDEEMER: harness.serviceBindings.VOUCHER_REDEEM }),
 			},
 		}, { ...service, bindings: { ...config, ...changes } }, harness],
 	});
@@ -61,6 +66,57 @@ async function integrated(t) {
 	const write = account => request(account, path, "PUT", "{}");
 	return { first, second, config, remote, request, relay, canWrite, mf, options, database, file, path, write };
 }
+
+for (const mode of ["sandbox", "live"]) test(`${mode} fixture: native storage grants do not create paid access or provider requests`, async t => {
+	const { first, second, remote, request, write, mf, options } = await integrated(t, true);
+	if (mode === "live") {
+		const flags = { PPT_BILLING_ENV: "live", PPT_SUBSCRIPTION_OFFICE: "invites-v1" };
+		await mf.setOptions(options({ ...flags, PPT_PADDLE_API_KEY: "pdl_live_apikey_" + id(), PPT_ADMISSION_MODE: "metered" }, flags));
+	}
+	const actor = { alias: "fixture-owner", key: id() };
+	const office = (kind, body) => mf.getWorker("caller").then(worker => worker.fetch(
+		"https://ppt-subscriptions.internal/v1/" + kind,
+		{ method: "POST", headers: { "content-type": "application/json", "x-fixture": "office-" + kind }, body: JSON.stringify(body) },
+	));
+	const action = { action: "issue", tier: "50gb", grantDays: 30, confirm: true, requestId: randomUUID() };
+	const issued = await (await office("write", { operator: actor, action })).json();
+	assert.equal(issued.state, "issued");
+	assert.ok(!("code" in issued));
+	const reveal = { action: "reveal", id: issued.item.id };
+	const {code: voucherCode} = await (await office("write", {operator: actor, action: reveal})).json();
+	const redeem = (who, code, headers = {}, extra = {}) => request(who, "billing/redeem", "POST", JSON.stringify({ code, ...extra }),
+		{ "content-type": "application/json", ...headers });
+	const session = async who => (await request(who, "session")).json();
+	assert.deepEqual((await session(first)).voucher, { redeemAvailable: true });
+	assert.equal((await redeem(first, voucherCode, { "x-decko-account": second })).status, 403);
+	assert.equal((await redeem(first, voucherCode, { origin: "https://unrelated.invalid" })).status, 401);
+	assert.equal((await redeem(first, voucherCode, {}, { accountId: second })).status, 413);
+	assert.equal((await redeem(first, "DL-G-" + "A".repeat(48))).status, 400);
+	assert.equal((await redeem(first, voucherCode)).status, 200);
+	assert.equal((await redeem(first, voucherCode)).status, 200);
+	assert.equal((await redeem(second, voucherCode)).status, 404);
+	const access = await session(first);
+	assert.equal(access.canWrite, true);
+	assert.equal(access.quotaBytes, 50_000_000_000);
+	assert.equal(access.billing.tier, null);
+	assert.equal(access.billing.manageEnabled, false);
+	assert.equal(access.voucher.grant.tier, "50gb");
+	assert.equal((await write(first)).status, 201);
+	assert.equal((await write(second)).status, 403);
+	const paid = await office("read", { action: "paid", cursor: null });
+	if (mode === "live") assert.equal(paid.status, 404);
+	else assert.equal((await paid.json()).items.length, 0);
+	assert.equal((await (await office("write", {operator:actor,action:reveal})).json()).state, "conflict");
+	assert.equal(remote.requests.length, 0);
+	const revoke = { action: "revoke", id: issued.item.id, requestId: randomUUID(), confirm: true };
+	assert.equal((await (await office("write", { operator: actor, action: revoke })).json()).state, "revoked");
+	assert.equal((await session(first)).quotaBytes, 0);
+	assert.equal((await redeem(first, voucherCode)).status, 404);
+	await mf.setOptions(options({}, { PPT_BILLING_ENV: "live" }));
+	assert.equal((await redeem(first, voucherCode)).status, 404);
+	assert.equal(Object.hasOwn(await session(first), "voucher"), false);
+	assert.equal(remote.requests.length, 0);
+});
 
 test("마지막 자리를 잡은 만료 주문의 실제 결제를 인정하고, 구매·저장 중지와 환불에도 덱을 내보낸다", async t => {
 	const { first, second, config, remote, request, relay, canWrite, mf, options, database, file, path, write } = await integrated(t);

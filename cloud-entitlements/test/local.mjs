@@ -99,11 +99,17 @@ export const harness = {
 		BILLING: { name: "decko-ppt-entitlements", entrypoint: "PptBilling" },
 		PROOF: { name: "decko-ppt-entitlements", entrypoint: "BillingGateway" },
 		REVENUE: { name: "decko-ppt-entitlements", entrypoint: "PptRevenueReader" },
+		OFFICE_READ: { name: "decko-ppt-entitlements", entrypoint: "PptSubscriptionReader" },
+		OFFICE_WRITE: { name: "decko-ppt-entitlements", entrypoint: "PptSubscriptionIssuer" },
+		VOUCHER_REDEEM: { name: "decko-ppt-entitlements", entrypoint: "PptVoucherRedeemer" },
 	},
 	script: `export default { fetch(request, env) {
 		if (request.headers.get("x-fixture") === "billing") return env.BILLING.fetch(request);
 		if (request.headers.get("x-fixture") === "verify") return env.PROOF.fetch(request);
 		if (request.headers.get("x-fixture") === "revenue") return env.REVENUE.fetch(request);
+		if (request.headers.get("x-fixture") === "office-read") return env.OFFICE_READ.fetch(request);
+		if (request.headers.get("x-fixture") === "office-write") return env.OFFICE_WRITE.fetch(request);
+		if (request.headers.get("x-fixture") === "voucher-redeem") return env.VOUCHER_REDEEM.fetch(request);
 		return request.headers.get("x-fixture") === "reader" ? env.READER.fetch(request) : env.WRITER.fetch(request);
 	} }`,
 };
