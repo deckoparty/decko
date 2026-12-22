@@ -87,6 +87,14 @@ pub async fn cloud_plan(window: WebviewWindow, party: State<'_, Party>) -> Resul
 }
 
 #[tauri::command]
+pub async fn cloud_redeem_voucher(window: WebviewWindow, party: State<'_, Party>, scope: String, code: String) -> Result<()> {
+	if window.label() != "main" {
+		return Err("denied");
+	}
+	authorized(&party, |api| async move { api.redeem_voucher(&scope, &code).await }).await
+}
+
+#[tauri::command]
 pub async fn cloud_billing(
 	window: WebviewWindow, party: State<'_, Party>, scope: String, tier: Option<Tier>, browser: Option<bool>,
 ) -> Result<()> {

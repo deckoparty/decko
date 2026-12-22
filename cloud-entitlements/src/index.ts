@@ -4,9 +4,13 @@ import { endpoint, hexId, product, receive, subject, type Verified } from "./rec
 import { catalog, provider, type Config } from "./catalog";
 import { webhook, type Event } from "./paddle";
 import { Orders, type Discard, type Proof } from "./orders";
+import { PptVouchers, pptPaid, rememberPaid, readAction, redeemInput, writeAction } from "./subscription-office";
 import { RevenueJournal, revenueConfig, revenueEndpoint, type RevenueEnv, type Signal } from "./revenue";
 
 interface Env extends Config, RevenueEnv {
+	PPT_SUBSCRIPTION_OFFICE?: string;
+	PPT_SUBSCRIPTION_CURSOR_SECRET?: string;
+	PPT_INVITE_CODE_SECRET?: string;
 	PPT_SUBSCRIPTIONS: DurableObjectNamespace<PptSubscriptions>;
 }
 
@@ -32,6 +36,67 @@ function settings(env: Env) {
 	if (mock && (!key || !hexId.test(key) || key === pepper)) return null;
 	const name = product + ":v1:" + (mock ? "isolated-fixture" : products.mode);
 	return { ...products, pepper, key, ledger: env.PPT_SUBSCRIPTIONS.getByName(name) };
+}
+
+function invitesEnabled(env: Env) {
+	const secret = env.PPT_SUBSCRIPTION_CURSOR_SECRET;
+	const codeKey = env.PPT_INVITE_CODE_SECRET;
+	return ((env.PPT_BILLING_ENV === "sandbox" && env.PPT_SUBSCRIPTION_OFFICE === "staged-v1") ||
+		(env.PPT_BILLING_ENV === "live" && env.PPT_SUBSCRIPTION_OFFICE === "invites-v1" && env.PPT_ADMISSION_MODE === "metered" && !!env.PPT_PADDLE_API_KEY)) &&
+		!!codeKey && hexId.test(codeKey) && ![secret, env.PPT_SUBJECT_PEPPER, env.PPT_RECEIPT_SECRET].includes(codeKey) &&
+		!!secret && hexId.test(secret) && secret !== env.PPT_SUBJECT_PEPPER && secret !== env.PPT_RECEIPT_SECRET;
+}
+const office = "https://ppt-subscriptions.internal/v1/";
+async function officeInput(request: Request, env: Env, action: string) {
+	if (!invitesEnabled(env) || request.url !== office + action || request.method !== "POST" ||
+		request.headers.get("content-type") !== "application/json" || !request.body ||
+		["authorization", "cookie", "origin"].some(key => request.headers.has(key))) return null;
+	const reader = request.body.getReader();
+	const buffer = new Uint8Array(512);
+	let bytes = 0;
+	while (true) {
+		const { value, done } = await reader.read();
+		if (done) break;
+		if (bytes + value.length > buffer.length) {
+			await reader.cancel();
+			return null;
+		}
+		buffer.set(value, bytes);
+		bytes += value.length;
+	}
+	try { return JSON.parse(new TextDecoder("utf-8",{fatal:true,ignoreBOM:false}).decode(buffer.subarray(0,bytes))) as unknown; }
+	catch { return null; }
+}
+export class PptSubscriptionReader extends WorkerEntrypoint<Env> {
+	async fetch(request: Request) {
+		const parsed = readAction(await officeInput(request,this.env,"read"));
+		if (!parsed || (this.env.PPT_BILLING_ENV === "live" && parsed.action !== "codes")) return response(404);
+		const cfg = settings(this.env);
+		if (!cfg) return response(503);
+		try { return response(200,await cfg.ledger.officeRead(parsed)); } catch { return response(503); }
+	}
+}
+export class PptSubscriptionIssuer extends WorkerEntrypoint<Env> {
+	async fetch(request: Request) {
+		const parsed = writeAction(await officeInput(request,this.env,"write"));
+		if (!parsed) return response(404);
+		const cfg = settings(this.env);
+		if (!cfg) return response(503);
+		try { return response(200,await cfg.ledger.officeWrite(parsed)); } catch { return response(503); }
+	}
+}
+// Only the signed-in sync service may supply the authenticated account identifier.
+export class PptVoucherRedeemer extends WorkerEntrypoint<Env> {
+	async fetch(request: Request) {
+		const input = redeemInput(await officeInput(request,this.env,"redeem"));
+		if (!input) return response(404);
+		const cfg = settings(this.env);
+		if (!cfg) return response(503);
+		try {
+			const result = await cfg.ledger.officeRedeem(await subject(input.accountId,cfg.pepper),input.code);
+			return result === "active" ? response(200,{ active:true }) : response(result === "rate" ? 429 : 404);
+		} catch { return response(503); }
+	}
 }
 
 // 동기화 서버에는 이 읽기 전용 진입점만 연결한다. 계정 ID는 검증된 세션에서 서버가 계산한다.
@@ -193,12 +258,58 @@ export class PptSubscriptions extends DurableObject<Env> {
 		`);
 	}
 
-	read(owner: string) { return this.orders.read(owner); }
+	private vouchers() {
+		const expected = product + ":v1:" + (this.env.PPT_BILLING_ENV === "live" ? "live" : this.env.PPT_PADDLE_API_KEY ? "sandbox" : "isolated-fixture");
+		if (!invitesEnabled(this.env) || this.ctx.id.name !== expected) throw new Error("Disabled");
+		return new PptVouchers(this.ctx.storage);
+	}
+	officeRead(input: NonNullable<ReturnType<typeof readAction>>) {
+		const vouchers = this.vouchers();
+		const secret = this.env.PPT_SUBSCRIPTION_CURSOR_SECRET!;
+		return input.action === "codes" ? vouchers.read(input.cursor,secret)
+			: pptPaid(this.sql,catalog(this.env)!.prices,secret,input);
+	}
+	officeWrite(input: NonNullable<ReturnType<typeof writeAction>>) {
+		const vouchers = this.vouchers();
+		const secret = this.env.PPT_INVITE_CODE_SECRET!;
+		if (input.action === "reveal") return vouchers.reveal(input.id, secret);
+		return input.action === "issue" ? vouchers.issue(input.actor,input.requestId,input.tier,input.grantDays,secret)
+			: vouchers.revoke(input.actor,input.id,input.requestId);
+	}
+	officeRedeem(owner: string, code: string) {
+		return this.vouchers().redeem(owner,code, tier => {
+			const plan = catalog(this.env)?.prices.find(p => p.tier === tier);
+			const paid = this.orders.read(owner);
+			return !this.sql.exec("SELECT 1 FROM erased WHERE owner=?", owner).toArray().length &&
+				!!plan && plan.quotaBytes > paid.quotaBytes && !paid.checkoutChecking &&
+				!paid.pendingTier && !paid.upgradePending && !paid.upgradeScheduled;
+		});
+	}
+	read(owner: string) {
+		const paid = this.orders.read(owner);
+		if (!invitesEnabled(this.env)) return paid;
+		const grant = this.vouchers().active(owner);
+		const plan = grant && catalog(this.env)?.prices.find(p=>p.tier===grant.tier);
+		return {
+			...paid,
+			voucher: {
+				redeemAvailable: !grant && paid.quotaBytes < 100_000_000_000 &&
+					!paid.checkoutChecking && !paid.pendingTier && !paid.upgradePending && !paid.upgradeScheduled,
+				...(plan && grant && { grant: {
+					tier: plan.tier, quotaBytes: plan.quotaBytes, until: new Date(grant.until).toISOString(),
+				} }),
+			},
+		};
+	}
 	action(owner: string, tier: string | null, closeOnExit: boolean) { return this.orders.action(owner, tier, closeOnExit); }
 	discard(owner: string, proof: Discard) { return this.orders.discard(owner, proof); }
 	upgrade(owner: string, tier: string, quoteId: string | null) { return this.orders.upgrade(owner, tier, quoteId); }
 	canErase(owner: string) { return this.orders.canErase(owner); }
-	erase(owner: string) { return this.orders.erase(owner); }
+	erase(owner: string) {
+		const result = this.orders.erase(owner);
+		if (result === 200 && invitesEnabled(this.env)) this.vouchers().erase(owner);
+		return result;
+	}
 	verify(proof: Proof) { return this.orders.verify(proof); }
 	queue(event: Event) { return this.orders.queue(event); }
 	sweep() { return this.orders.sweep(); }
@@ -232,6 +343,7 @@ export class PptSubscriptions extends DurableObject<Env> {
 				// 계정과 구독의 연결은 없애되 늦게 도착한 결제가 삭제된 계정을 되살리지 못하게 한다.
 				this.sql.exec("INSERT OR IGNORE INTO erased VALUES (?)", r.account);
 				this.sql.exec("UPDATE subscriptions SET owner=NULL, ends=0 WHERE owner=?", r.account);
+				if (invitesEnabled(this.env)) this.vouchers().eraseInside(r.account);
 			} else {
 				const [existing] = this.sql.exec<Binding>(
 					"SELECT owner,sku,revision,ends FROM subscriptions WHERE id=?", r.subscription,
@@ -245,6 +357,7 @@ export class PptSubscriptions extends DurableObject<Env> {
 					if (!existing) return 409;
 					if (existing.owner !== null && r.revision > existing.revision) {
 						this.sql.exec("UPDATE subscriptions SET revision=?,ends=?,sku=? WHERE id=?", r.revision, r.ends, sku, r.subscription);
+						if (r.ends > 0 && this.env.PPT_BILLING_ENV === "sandbox" && invitesEnabled(this.env)) rememberPaid(this.sql,r.subscription);
 					} else if (existing.owner !== null && r.revision === existing.revision && (existing.ends !== r.ends || existing.sku !== sku)) {
 						// 같은 순번의 모순된 상태는 도착 순서에 관계없이 정지한다. 더 높은 순번으로만 복구한다.
 						this.sql.exec("UPDATE subscriptions SET ends=0 WHERE id=?", r.subscription);

@@ -27,6 +27,8 @@ const messages: Record<string, [string, string]> = {
 	browser: ["기본 브라우저를 열지 못했습니다.", "Couldn’t open your default browser."],
 	busy: ["계정 확인이 진행 중입니다.", "Another account request is in progress."],
 	limited: ["잠시 후 다시 확인하세요.", "Try again later."],
+	voucher_invalid: ["이 계정에서 사용할 수 없는 코드입니다.", "This code can’t be redeemed on this account."],
+	voucher_unavailable: ["등록 결과를 확인하지 못했어요. 이용권 상태를 다시 확인해 주세요.", "Check your access before entering the code again."],
 };
 
 function LocalDeckPlan({ ko }: { ko: boolean }) {
@@ -84,8 +86,9 @@ export function AccountPane({ cloudReady, anchor }: { cloudReady: boolean; ancho
 function AccountPlans({ session, ko, anchor, reload, setLocked }: {
 	session: Session; ko: boolean; anchor: Anchor; reload: () => void; setLocked: (value: boolean) => void;
 }) {
-	const { info, pending, quote, job, error, choice, closePhase, select, open, discardOldDraft, preview, confirm, cancel, refresh, onUsage } =
+	const { info, pending, quote, job, error, choice, closePhase, select, open, discardOldDraft, preview, confirm, redeem, cancel, refresh, onUsage } =
 		useCloudBilling(session === "signed-in");
+	const [invalidCode, setInvalidCode] = useState(false);
 	const hasDeck = useDeck((s) => !!s.dir);
 	const plan = useRef<HTMLHeadingElement>(null);
 	const sync = useRef<HTMLHeadingElement>(null);
@@ -118,6 +121,8 @@ function AccountPlans({ session, ko, anchor, reload, setLocked }: {
 
 	const billing = info?.billing;
 	const current = tiers.find((p) => p.id === billing?.tier);
+	const grant = info?.voucher?.grant;
+	const grantTier = tiers.find((p) => p.id === grant?.tier);
 	const schedule = billing?.upgradeScheduled;
 	const scheduled = schedule ? tiers.find((p) => p.id === schedule.tier) : undefined;
 	const paidThrough = current && billing?.paidUntil ? new Date(billing.paidUntil) : undefined;
@@ -155,7 +160,8 @@ function AccountPlans({ session, ko, anchor, reload, setLocked }: {
 	const refreshing = job === "read" && !!info;
 	const checking = (job === "read" && !info) || (!!job && job !== "read");
 	const canSync = !!info && (hasDeck || !!current || info.usedBytes > 0 || info.canWrite);
-	const unavailable = !!info && !current && !selected && !blocked && !billing?.manageEnabled && !billing?.upgradeBlocked;
+	const unavailable = !!info && !current && !grantTier && !info.voucher?.redeemAvailable && !selected && !blocked &&
+		!billing?.manageEnabled && !billing?.upgradeBlocked;
 
 	return <>
 		<section className="cloud cloud-plan" aria-busy={busy} aria-labelledby="plan-heading">
@@ -195,7 +201,43 @@ function AccountPlans({ session, ko, anchor, reload, setLocked }: {
 				<b>Decko Cloud</b>
 				<span className="note">{ko ? "기기 간 동기화 · 이 기기의 덱은 구독 없이 무료로 편집할 수 있어요." : "Sync across devices. Local decks are always free to edit."}</span>
 			</div>}
-			{(!current && !billing?.manageEnabled || !!current && !scheduled && !!billing?.upgradeTiers?.length) && !upgrading && <>
+			{grant && grantTier && <div className="cloud-line account-voucher-grant">
+				<div className="cloud-item">
+					<b>{ko ? "이용권" : "Access code"} · {grantTier.gb} GB</b>
+					<span className="note">
+						{ko ? "만료 " : "Expires "}<time dateTime={grant.until}>{date(new Date(grant.until))}</time>
+						{ko ? " · 자동 갱신 없음" : " · No automatic renewal"}
+					</span>
+				</div>
+				{!current && <span>{space(info!.usedBytes)} / {space(info!.quotaBytes)}</span>}
+			</div>}
+			{isMain && info?.voucher?.redeemAvailable && !pending && !quote && <form className="account-voucher"
+				autoComplete="off" noValidate onSubmit={(event) => {
+					event.preventDefault();
+					if (busy) return;
+					const field = event.currentTarget.elements.namedItem("voucher") as HTMLInputElement;
+					const code = field.value.trim().toUpperCase();
+					if (!/^DP-G-[A-F0-9]{48}$/.test(code)) {
+						setInvalidCode(true);
+						field.focus();
+						return;
+					}
+					setInvalidCode(false);
+					field.value = "";
+					redeem(code);
+				}}>
+				<label htmlFor="account-voucher-input">{ko ? "클라우드 이용권 코드" : "Cloud access code"}</label>
+				<div>
+					<input id="account-voucher-input" name="voucher" type="password" maxLength={53}
+						placeholder="DP-G-…" autoComplete="off" spellCheck={false} disabled={busy}
+						aria-invalid={invalidCode} aria-describedby="account-voucher-help" onInput={() => setInvalidCode(false)} />
+					<button className="ghost" disabled={busy} type="submit">{ko ? "등록" : "Redeem"}</button>
+				</div>
+				<span className="note" id="account-voucher-help">{invalidCode
+					? (ko ? "받은 클라우드 이용권 코드를 확인해 주세요." : "Check the cloud access code you received.")
+					: (ko ? "현재 계정에 적용돼요. 결제하지 않습니다." : "Applies to this account without a payment.")}</span>
+			</form>}
+			{(!current && !grantTier && !billing?.manageEnabled || !!current && !scheduled && !!billing?.upgradeTiers?.length) && !upgrading && <>
 				<div className="cloud-tiers" role="group" aria-label={ko ? "월간 저장 공간" : "Monthly storage"}>
 					{tiers.filter((p) => !current || p.gb > current.gb).map((p) => <button key={p.id}
 						disabled={busy || !canChoose(p.id)} aria-pressed={selected?.id === p.id} onClick={() => select(p.id)}>
@@ -236,7 +278,7 @@ function AccountPlans({ session, ko, anchor, reload, setLocked }: {
 						{retry ? ko ? "결제 다시 열기" : "Resume checkout" : selected.gb + (ko ? " GB 구독하기" : " GB · Subscribe")}</button>
 				</div>}
 			</>}
-			{info && !current && info.usedBytes > 0 && <p className="note">
+			{info && !current && !info.canWrite && info.usedBytes > 0 && <p className="note">
 				{space(info.usedBytes)} · {ko ? "읽기 전용입니다. 저장된 덱은 사본으로 열 수 있습니다." : "Read only. You can open a copy of your saved decks."}</p>}
 			{(error || (pending && !showingDraft) || checking || unavailable || closing || verifyingClose || closeFailed || upgrading || billing?.upgradeBlocked) &&
 				<div className="cloud-message" role="status" tabIndex={-1} ref={status} data-error={!!error || closeFailed || !!billing?.upgradeBlocked || undefined}>
@@ -244,6 +286,7 @@ function AccountPlans({ session, ko, anchor, reload, setLocked }: {
 						: verifyingClose ? ko ? "결제 상태를 확인하고 있어요. 확인되면 다시 선택할 수 있어요." : "Checking payment status before enabling new choices."
 						: closeFailed ? ko ? "취소를 확인하지 못했어요." : "Couldn’t confirm the cancellation."
 						: error ? message
+						: job === "voucher" ? ko ? "이용권을 확인하고 있어요…" : "Checking the access code…"
 						: job === "upgrade" ? ko ? "변경 확인 중…" : "Confirming change…"
 						: job === "preview" ? ko ? "갱신 요금 확인 중…" : "Checking the renewal price…"
 						: job === "checkout" ? ko ? "결제창 여는 중…" : "Opening checkout…"

@@ -2,6 +2,8 @@ export interface Env {
   SYNC_ENABLED?: string;
   BILLING_ENABLED?: string;
   PPT_BILLING_ENV?: string;
+  PPT_SUBSCRIPTION_OFFICE?: string;
+  PPT_VOUCHER_REDEEMER?: Fetcher;
   BILLING?: Fetcher;
   IDENTITY: Fetcher;
   ENTITLEMENTS: Fetcher;

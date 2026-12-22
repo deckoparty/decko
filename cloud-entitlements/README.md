@@ -76,3 +76,11 @@ npm run test:sync   # 기본 ../cloud-sync, 다른 위치라면 SYNC_PATH로 지
 - 수락은 기존 주문에 다음 회차 변경을 먼저 저장하고 동일 구독에 PATCH 한 번만 보낸다. 오류·불명 응답에서 새 요청은 하지 않고 `pending`을 표시한다. Paddle의 실제 항목이 확인되면 `upgradeScheduled`에 적용일을 표시한다.
 - 현재 구독료에 대응하는 기존 저장 용량은 남은 기간 유지한다. 검증된 **같은 구독과 고객, 정확한 다음 청구 기간과 새 상품, 통화·정가와 실제 완납, 환불/분쟁 없음**을 확인한 정상 `subscription_recurring` 영수증만 용량을 늘린다. 단순 구독 갱신 알림, PATCH 응답이나 결제 수단만 바꾼 거래로는 용량을 늘리지 않는다.
 - DO의 신규 테이블은 별도 `renewal_quotes_v1`, `renewal_changes_v1`이다. 기존 매출 원장은 수정하지 않는다. 격리 검증 `npm run typecheck && npm test && npm run test:sync`는 실제 고객·판매·외부 결제를 사용하지 않는다.
+
+### PPT 구독 초대권
+
+전용 명명 바인딩만 허용한다. 운영은 `PPT_BILLING_ENV=live`, 기존 `PPT_ADMISSION_MODE=metered`, 결제 API 설정과 `PPT_SUBSCRIPTION_OFFICE=invites-v1`이 모두 필요하다. 한도형 판매 환경에서는 활성화하지 않는다. 테스트는 `sandbox`와 `staged-v1` 조합이다. 환경별로 원장과 독립된 32바이트 난수 키 두 개(소문자 16진수)를 준비한다. `PPT_SUBSCRIPTION_CURSOR_SECRET`은 목록 커서용, `PPT_INVITE_CODE_SECRET`은 코드 재표시용이다. 후자를 바꾸면 기존 미등록 코드를 다시 표시할 수 없으므로 회수·재발급한다.
+
+- 운영실 전용 게이트웨이: `PptSubscriptionReader`의 `codes`로 목록을 읽고 `PptSubscriptionIssuer`의 `issue`, `reveal`, `revoke`로 관리한다. 유료 원장 조회는 격리 시험에만 허용한다. 발급·목록·재시도에는 원문이 없다. 미사용·미회수·7일 이내인 항목만 개별 조회할 수 있다. 등록 참조는 제품별 가명 식별자의 끝 8자다.
+- 동기화 전용 `PptVoucherRedeemer`: 인증한 계정으로 한 번만 등록한다. 10·50·100GB를 등록일부터 30·90일 제공한다. 결제·갱신·환불과 별개다. 활성 이용권이 있거나 동등 이상 용량을 구독 중이거나 결제 변경 처리 중이면 코드를 소모하지 않는다.
+- 배포 순서: 원장 → 동기화 → 데스크톱 → 운영실 발급 활성화. 중단 시 운영실 쓰기부터 잠근다. 원장 플래그를 내리면 기존 이용권도 적용되지 않으므로 장애 복구에는 직전 정상 버전을 사용한다. `npm test`, `npm run test:sync`에서 합성 계정과 결제 대역으로 시험한다.
