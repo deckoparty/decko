@@ -3255,11 +3255,16 @@ textarea.field { height: auto; padding: 8px 10px; line-height: 1.5; resize: vert
 .cl-nudge-go:hover { background: color-mix(in srgb, var(--accent) 10%, transparent); }
 
 /* A finite access code is not a monthly plan or Paddle checkout. */
-.account-voucher { display:grid; gap:6px; min-width:0; margin-block:12px; }
-.account-voucher label { font-weight:650; }
-.account-voucher > div { display:grid; grid-template-columns:minmax(0,1fr) auto; gap:8px; }
-.account-voucher input { width:100%; min-width:0; min-height:42px; padding-inline:11px; border-radius:9px; font:inherit; }
-.account-voucher button { min-height:42px; white-space:nowrap; }
+.settings .account-code { margin-top: 6px; }
+.settings .account-code .link { display: inline-flex; align-items: center; gap: 3px; font-size: 12px; }
+.settings .account-code .link[aria-expanded="true"] svg { transform: rotate(180deg); }
+.settings .account-code form {
+	display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center;
+	gap: 6px 8px; max-width: 340px; margin-top: 3px;
+}
+.settings .account-code .field { width: 100%; color: var(--text); font-size: 13px; }
+.settings .account-code .field:focus { border-color: var(--accent); }
+.settings .account-code .note { grid-column: 1 / -1; }
 .account-voucher-grant { min-height:44px; }
 
 .ppt-signal-info { margin-top: 6px; font-size: 12px; }
