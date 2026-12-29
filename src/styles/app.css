@@ -1304,6 +1304,8 @@ span.node.head:hover { color: var(--bg); background: var(--text); box-shadow: no
 .home { position: relative; display: grid; min-height: 0; }
 /* 12월 눈 (Snow.tsx) — 화면 위에 깔되 마우스는 받지 않는다 */
 .home > .snow { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; z-index: 5; }
+/* 1월 1 ~ 10일 새해 불꽃 (Fireworks.tsx) */
+.home > .fireworks { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; z-index: 5; }
 /* 2026.12.02 : 왼쪽 탐색(가져오기 · 보기 · 폴더) + 오른쪽(주제 줄 · 카드). Library.tsx */
 /* 2026.12.03 : 좁은 창에서 카드 자리를 내주게 왼쪽 칸이 200px 까지 준다 */
 .lib { display: grid; grid-template-columns: clamp(200px, 21vw, 236px) minmax(0, 1fr); min-height: 0; }
@@ -1325,6 +1327,17 @@ span.node.head:hover { color: var(--bg); background: var(--text); box-shadow: no
 .brief > textarea { width: 100%; resize: none; border: 0; border-bottom: 1.5px solid var(--hair-2); padding: 0 0 10px; background: transparent; outline: none; font-size: var(--fs, 26px); line-height: var(--lh, 1.35); font-weight: var(--fw, 500); letter-spacing: -0.01em; user-select: text; field-sizing: content; max-height: 40vh; min-height: 46px; transition: font-size 0.28s ease, line-height 0.28s ease, border-color 0.12s; }
 .brief > textarea:focus { border-color: var(--text); }
 .brief > textarea::placeholder { color: var(--faint); }
+/* 새해 해돋이 (Fireworks.tsx Sunrise): 주제 칸과 같은 칸에 겹쳐, 밑줄 위 오른쪽 끝에서 떠오른다. svg 가 밑줄 아래를 잘라 준다 */
+.brief > textarea.newyear { grid-area: 1 / 1; }
+.brief > .sunrise { grid-area: 1 / 1; align-self: end; justify-self: end; margin: -24px 8px 1.5px 0; overflow: hidden; pointer-events: none; }
+.sunrise .sun { fill: #ff8244; animation: sunrise 7s cubic-bezier(0.35, 0, 0.25, 1) 0.5s both; }
+.sunrise .glow { transform-origin: 60px 56px; animation: sunrise-glow 8s ease-in-out 0.5s both; }
+@keyframes sunrise { from { transform: translateY(23px); fill: #d93a2b; } 55% { fill: #f4622f; } }
+@keyframes sunrise-glow { from { opacity: 0; transform: scale(0.45); } }
+/* 복주머니에서 튀는 엽전 (Mascot.tsx) */
+.m-coin { animation: m-coin 0.65s ease-out both; }
+@keyframes m-coin { 30% { transform: translate(260px, -260px); } 100% { transform: translate(520px, 60px); opacity: 0; } }
+@media (prefers-reduced-motion: reduce) { .sunrise *, .m-coin { animation: none; } }
 /* 크리스마스 자리 글: 칸과 같은 칸(grid 1행)에 겹쳐 그리고, 진짜 placeholder 는 투명하게 (Home.tsx) */
 .brief > textarea.xmas { grid-area: 1 / 1; }
 .brief > textarea.xmas::placeholder { color: transparent; }

@@ -24,6 +24,7 @@
 //   TargetChip   이번 새 덱의 만들 방향 (2026.12.04)
 //   ChoiceMenu   갈래 고르기 메뉴. 갈래마다 무엇이 되는지 한 줄 (가져오기 · 만들 방향)
 //   Snow         12월 한 달 은은하게 내리는 눈 (Snow.tsx · 2026.12.03)
+//   Fireworks    1월 1 ~ 10일 새해 불꽃놀이 (Fireworks.tsx · 2026.12.29)
 import { PptUsage } from "./PptUsage";
 import { urlOk } from "../lib/urlAsk";
 import { open } from "@tauri-apps/plugin-dialog";
@@ -45,6 +46,7 @@ import { freshPresets, sampleIdOf, SIZE_SAMPLE } from "../lib/presets";
 import { addPreset } from "../lib/templates";
 import { contentSize, enoughChange, stopTitle, suggestTitle } from "../lib/suggest";
 import Snow, { isChristmas } from "./Snow";
+import Fireworks, { isNewYear, Sunrise } from "./Fireworks";
 import CloudNudge from "./CloudNudge";
 
 export default function Home({ onSettings, showUsageChoice }: { onSettings?: (tab?: SettingsTab) => void; showUsageChoice?: boolean }) {
@@ -96,6 +98,7 @@ export default function Home({ onSettings, showUsageChoice }: { onSettings?: (ta
 		<main className="home">
 			{(busy || opening) && <div className="progress-line" />}
 			<Snow />
+			<Fireworks />
 			<Library items={items} inLib={inLib} reload={reload}
 				foot={onSettings && <CloudNudge decks={items?.length ?? 0} onOpen={() => onSettings("cloud")} />}
 				side={<OpenActs engine={ENGINE_NAME[engine].split(" ")[0]} onImport={pickImport} onJoin={() => setJoin("")} />}
@@ -227,8 +230,8 @@ function Composer({ pick, onPick, used, into, noClaude, onSettings }: { pick: st
 					aria-label={t("brief")}
 					autoFocus
 					rows={1}
-					placeholder={xmas ? t("mascotXmas") : t("briefHint")}
-					className={xmas ? "xmas" : undefined}
+					placeholder={xmas ? t("mascotXmas") : isNewYear() ? t("briefNewYear").replace("{y}", String(new Date(Date.now() + 31 * 864e5).getFullYear())) : t("briefHint")}
+					className={xmas ? "xmas" : isNewYear() ? "newyear" : undefined}
 					value={brief}
 					style={{ "--fs": `${fs.size}px`, "--lh": fs.line, "--fw": fs.weight } as React.CSSProperties}
 					onChange={(e) => { if (!brief.trim() !== !e.target.value.trim()) setFold(null); setBrief(e.target.value); }}
@@ -241,6 +244,7 @@ function Composer({ pick, onPick, used, into, noClaude, onSettings }: { pick: st
 				/>
 				{/* 크리스마스(12월 21 ~ 25일)에는 자리 글을 「메리 크리스마스!」 하나로 두고 글자마다 빨강 · 초록을 번갈아 칠한다 (2026.12.09 · 사용자).
 				    placeholder 는 한 글자씩 색을 줄 수 없어, 칸이 비었을 때 같은 자리에 같은 글꼴로 겹쳐 그린다. 진짜 placeholder 는 읽기 프로그램용으로 남기고 투명하게 둔다 */}
+				{!brief && <Sunrise />}
 				{xmas && !brief && (
 					<div className="brief-xmas" aria-hidden style={{ "--fs": `${fs.size}px`, "--lh": fs.line, "--fw": fs.weight } as React.CSSProperties}>
 						{[...t("mascotXmas")].map((c, i, all) => {
