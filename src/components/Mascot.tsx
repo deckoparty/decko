@@ -12,6 +12,7 @@ import { useEffect, useRef, useState } from "react";
 import body from "../assets/mascot-body.png";
 import { GLASSES_AT, useDeckCount } from "../lib/deckCount";
 import { useT } from "../lib/i18n";
+import { isNewYear } from "./Fireworks";
 import { isChristmas, isSnowSeason, useDark } from "./Snow";
 
 const EYE = "#391b10";
@@ -39,6 +40,7 @@ export default function Mascot() {
 	const dark = useDark();
 	const snow = isSnowSeason() && dark;
 	const xmas = isChristmas();
+	const newYear = isNewYear();
 	const glasses = useDeckCount((s) => s.n) >= GLASSES_AT;
 
 	// 눈: 그릴 때마다 React 를 거치지 않고 transform 만 바꾼다(부드러움은 CSS transition). 마우스가 창 밖이면 정면을 본다.
@@ -119,6 +121,21 @@ export default function Mascot() {
 						<path d={HAT_CONE} fill="#d8333f" />
 						<rect x="470" y="48" width="360" height="100" rx="50" fill="#fff" transform="rotate(-6 650 98)" />
 						<circle cx="945" cy="-150" r="62" fill="#fff" />
+					</g>
+				)}
+				{/* 1월 1 ~ 10일: 복주머니를 차고, 누르면 엽전이 톡 튀어나온다 (2026.12.29 · 사용자) */}
+				{newYear && (
+					<g className="m-pouch">
+						{happy && (
+							<g className="m-coin">
+								<circle cx="880" cy="430" r="120" fill="#f4bd2f" stroke="#a87410" strokeWidth="28" />
+								<rect x="846" y="396" width="68" height="68" fill="#a87410" />
+							</g>
+						)}
+						<path d="M820 430C700 500 640 610 690 700C740 780 980 780 1030 700C1080 610 1020 500 900 430Z" fill="#c81e36" stroke="#fff" strokeWidth="26" />
+						<path d="M820 440L770 330Q860 380 860 320Q880 385 960 330L900 440Z" fill="#c81e36" />
+						<rect x="790" y="420" width="140" height="44" rx="22" fill="#f4bd2f" />
+						<circle cx="860" cy="610" r="62" fill="#f4bd2f" />
 					</g>
 				)}
 				<g ref={look} className="m-look">
