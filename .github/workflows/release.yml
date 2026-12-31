@@ -39,7 +39,9 @@ env:
 
 jobs:
   cloud-sync-check:
-    runs-on: ubuntu-latest
+    # Forks stay on GitHub-hosted machines. Only read-only checks use a fresh Mini container.
+    runs-on: ${{ fromJSON(github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && '["ubuntu-latest"]' || '["self-hosted","macmini","mini-ppt-check"]') }}
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v5
         with:
@@ -48,10 +50,7 @@ jobs:
       - uses: actions/setup-node@v5
         with:
           node-version: 24
-          cache: npm
-          cache-dependency-path: |
-            cloud-sync/package-lock.json
-            cloud-entitlements/package-lock.json
+          package-manager-cache: false
       - name: Verify the Decko PPT sync and entitlement contracts
         run: |
           npm --prefix cloud-sync ci
