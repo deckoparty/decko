@@ -17,6 +17,10 @@ cd src-tauri && cargo check
   개발 실행에서는 `window.__app` 에 상태 저장소(deck · settings) · 흐름(flows) · api 가 걸린다.
   슬라이드 iframe 에 붙으려면 `CDP_TARGET=<슬라이드 파일 이름>` 을 준다: 거기서는 `window.__rt` 에 bake · extract 가 있다.
 
+## 검사 러너
+
+`cloud-sync-check`는 Mac mini의 일회용 Linux ARM64 러너(`mini-ppt-check`)에서 실행합니다. 포크 PR은 GitHub 호스팅 환경에서 검사합니다. Windows의 `check`, macOS 빌드와 서명, 릴리즈 게시 작업은 별도 GitHub 호스팅 환경을 유지합니다.
+
 ## 릴리즈 · 자동 업데이트
 
 - **앱 버전 번호 규칙 (2026.11.23)**: 기여 PR 은 버전 번호를 올리지 않는다. 병합한 뒤 관리자가 올린다. 수정할 때마다 패치 번호를 하나 올린다(`0.1.2` → `0.1.3`). 사용자가 「릴리즈」라고 하면 마이너 번호를 올리고 패치는 0 으로(`0.1.3` → `0.2.0`) 그 버전을 낸다.
